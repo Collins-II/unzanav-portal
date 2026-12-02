@@ -47,6 +47,7 @@ export const Student = register("CampusStudent", new Schema({
   passwordSetupRequired: { type: Boolean, default: false },
   failedLogins: { type: Number, default: 0, select: false }, lockedUntil: { type: Date, select: false },
   status: { type: String, enum: ["active", "pending", "inactive"], default: "active" },
+  alumniVerified: { type: Boolean, default: false },
 }, { timestamps: true }), "users");
 export const Booking = register("CampusBooking", new Schema({
   user: ref("CampusStudent"), room: ref("CampusRoom"), purpose: { type: String, required: true },

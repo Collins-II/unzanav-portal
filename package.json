@@ -8,6 +8,8 @@
     "start": "next start -p 3001",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "seed:undergraduate-catalogue": "node --env-file=.env --env-file-if-exists=.env.local scripts/seed-undergraduate-catalogue.mjs",
+    "seed:undergraduate-courses": "node --env-file=.env --env-file-if-exists=.env.local scripts/seed-undergraduate-courses.mjs",
     "test": "node --experimental-transform-types --experimental-test-module-mocks --test lib/campus/*.test.ts lib/campus/*.test.mjs"
   },
   "dependencies": {

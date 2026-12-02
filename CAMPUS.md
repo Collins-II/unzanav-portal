@@ -1,6 +1,6 @@
 # UNZA campus administration
 
-The active `/` workspace manages campus locations (including map coordinates), departments, courses, recurring teaching allocations, announcements, student accounts and room-booking approvals. The navy/blue dashboard replaces the dealership shell. Legacy dealership files/endpoints remain for compatibility, but are not used by the campus workspace.
+The active `/` workspace manages campus locations (including map coordinates), schools, study programmes, courses, recurring teaching allocations, announcements, student accounts and room-booking approvals. The navy/blue dashboard replaces the dealership shell. Legacy dealership files/endpoints remain for compatibility, but are not used by the campus workspace.
 
 ## Configuration
 
@@ -30,9 +30,17 @@ Capacity and equipment appear only for lecture rooms, laboratories and seminar r
 
 ## Programme catalogue and student campus
 
-Administrators manage **Study programmes**, assigning a department and either Great East Road (`main`) or Ridgeway (`ridgeway`). Student registration and staff account saves derive department/campus from the selected programme code; a browser cannot override campus. Programme edits propagate to assigned students atomically. Legacy unknown programmes remain unassigned until staff explicitly select a catalogue entry; no official programme mappings are guessed. Imports remain pending and known programme codes use the catalogue; catalogue changes invalidate previews.
+Administrators manage **Schools** as departments and **Study programmes** as programmes linked to a school, assigning either Great East Road (`main`) or Ridgeway (`ridgeway`). Student registration and staff account saves derive department/campus from the selected programme code; a browser cannot override campus. Programme edits propagate to assigned students atomically. Legacy unknown programmes remain unassigned until staff explicitly select a catalogue entry; no official programme mappings are guessed. Imports remain pending and known programme codes use the catalogue; catalogue changes invalidate previews.
+
+`lib/campus/undergraduate-catalogue.mjs` contains the 12 schools and 111 programmes listed in the 2027 intake advert. Per request, each programme is also represented by one school-linked Courses entry for catalogue/timetable selection. These rows mirror programme titles and are not semester curriculum modules, which the advert does not provide. The advert does not provide campus assignments; the opt-in `scripts/seed-undergraduate-catalogue.mjs` uses Great East Road (`main`) provisionally for newly inserted programmes and preserves existing records. To seed missing schools/programmes, set `RUN_UNDERGRADUATE_CATALOGUE_SEED=1` and run `npm run seed:undergraduate-catalogue`. To add matching Courses rows, set `RUN_UNDERGRADUATE_COURSES_SEED=1` and run `npm run seed:undergraduate-courses`. The scripts read `MONGODB_URL` and optional `DNS_SERVERS` from `.env` and `.env.local`, require MongoDB transactions, and abort on conflicting codes or duplicate matches.
 
 The student registration page loads this catalogue through a server-only integration proxy. Student profiles expose the current database assignment rather than a stale session claim. Programme, department, campus and year changes are administrator-managed; students edit only contact details. Configure programmes before enabling new self-registration.
+
+Administrators can load opt-in age-band analytics from the overview. The report excludes expired consent and inactive students, suppresses groups smaller than 10 and displays counts in ranges of 10; it is not anonymous against all re-identification or differencing attacks and should not be redistributed. Students control consent in the student app; employers cannot access this report. Review legal and data-governance requirements before deployment.
+
+The **Companies & employer accounts** workspace lists accepted applications awaiting internship completion verification. Administrators must independently verify completion with the student and company before confirming; accepting an offer is not evidence that the internship was completed. Confirmation records the staff ID and time and permits the student to submit an anonymous company review. The confirmed tab allows an administrator to revoke confirmation with a reason; the original confirmation, revocation actor, time and reason are retained on the application. Linked reviews remain stored but are hidden from public listings and ratings. Confirming the same application again makes its existing review visible again. A hidden review still occupies the one-review-per-company slot. Lists are paginated in groups of 50.
+
+Administrators can use **Academic records** to import an authoritative UTF-8 CSV with exactly `studentId,cumulativeAverage` as its header and 1–500 rows. Values must be on the 0–5 scale, IDs must uniquely match active student accounts, and duplicates invalidate the entire batch. Existing C.A values are replaced; the source reference, verifying administrator and timestamp are recorded, and the import is committed atomically. Staff must independently verify the file before confirming; this is not an automated verification of the source. Imported records affect matching only when students separately opt in and do not update academic information displayed on profiles. The import needs the same transaction-capable shared database, plus permission to create or verify the unique student-ID index on `academicrecords`.
 
 ## Quizzes, tests and exams
 
@@ -51,6 +59,12 @@ Add/edit room dialogs include an OpenStreetMap picker. Click inside the outlined
 **Use current location** requests device location only when clicked, using browser permission on HTTPS or localhost. It selects coordinates only inside the selected campus and shows reported accuracy for staff verification. Permission denial, unavailable location and timeouts are shown explicitly. Changing campus, saving or closing the modal ignores outstanding location results; no continuous tracking is started.
 
 Room saves persist both latitude/longitude and GeoJSON `[longitude, latitude]`, matching the student map contract. `spaceType` remains authoritative for booking eligibility. Locations on the student app may be cached briefly by its public locations endpoint.
+
+### Temporary location JSON import
+
+Administrators can select **Rooms & locations > Import locations**, download the bundled Great East Road JSON, choose it and review the coordinates and types before clicking **Upload locations**. Imports are atomic and limited to 500 records and 2 MiB. Matching codes and matching names on the selected campus (or on unlocated legacy records) are skipped and reported; existing records are never updated or deleted. Reimporting the same file is safe. Validate any skipped records separately, including existing map pins.
+
+The bundled file is derived from named OpenStreetMap nodes and closed areas and mapped car parks within the campus outline, retrieved 2026-11-24, excluding roads and area labels such as suburbs. OpenStreetMap contributors retain copyright under the [ODbL](https://www.openstreetmap.org/copyright). Coordinates for areas are representative points, not surveyed entrances; feature names and categories are subject to mapper accuracy. Different features may share a name and are retained for review. This is not a guarantee of every label rendered at every zoom level. Review positions and types before importing or navigating. Teaching spaces have unknown capacity and are unavailable for booking until verified and edited. The file's source and individual OpenStreetMap feature references are included in the JSON.
 
 ## Smart timetable allocation
 

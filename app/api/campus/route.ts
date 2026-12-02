@@ -11,7 +11,7 @@ export const GET = handler(async () => {
     Course.find().populate("department", "code name").sort({ code: 1 }).lean(),
     Timetable.find().populate("department", "code name").populate("course", "code title").populate("room", "name code building spaceType latitude longitude").sort({ dayOfWeek: 1, startTime: 1 }).lean(),
     Announcement.find().sort({ createdAt: -1 }).lean(),
-    Student.find({ role: "student" }).select("studentId name email department program campus year phone status passwordSetupRequired").sort({ studentId: 1 }).lean(),
+    Student.find({ role: "student" }).select("studentId name email department program campus year phone status passwordSetupRequired alumniVerified").sort({ studentId: 1 }).lean(),
     Booking.find().populate("user", "studentId name").populate("room", "name code building").sort({ startTime: -1 }).lean(),
     Programme.find().populate("department", "code name").sort({ code: 1 }).lean(),
   ]);

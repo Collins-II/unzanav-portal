@@ -67,6 +67,7 @@ export const resourceSchemas = {
     password: z.string().min(10).max(128).optional(), department: z.string().trim().max(120).default(""),
     program: z.string().trim().max(120).default(""), year: z.string().trim().max(30).default(""),
     phone: z.string().trim().max(30).default(""), status: z.enum(["active", "pending", "inactive"]),
+    alumniVerified: z.boolean().optional(),
   }).strict(),
 };
 export type Resource = keyof typeof resourceSchemas;

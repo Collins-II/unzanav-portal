@@ -4,7 +4,37 @@ The active dashboard is the University of Zambia staff workspace, connected to U
 
 **Start here: [Campus setup, API contracts and validation](CAMPUS.md).**
 
-Features: rooms and map locations with an interactive location picker, departments, courses, timetable publishing, announcements, student-account administration, administrator-only external student/course API imports with preview, and booking approval/cancellation. Tables include pagination, status filters and automatic refresh. Run on port 3001 with `npm run dev`. Existing staff authentication remains separate from student users.
+Features: rooms and map locations with an interactive location picker, schools, study programmes and courses, timetable publishing, announcements, student-account administration, administrator-only external student/course API imports with preview, and booking approval/cancellation. Tables include pagination, status filters and automatic refresh. Run on port 3001 with `npm run dev`. Existing staff authentication remains separate from student users.
+
+Administrators can manage company approvals and separate employer accounts from Companies & employer accounts. Both applications must connect to the same MongoDB database; provide initial passwords securely. The student app's employer workspace requires a transaction-capable MongoDB deployment. Verify the complete workflow before production use.
+
+On the same page, administrators review employer-submitted internships, approve them for publication, return them with feedback, or close active listings. Changes to an active listing require a fresh review while existing applications remain intact. Existing active listings are not retroactively unpublished. Approval checks the reviewed revision, company approval and dates, and records the reviewer. Test approval, resubmission, company revocation and concurrent changes against an isolated transaction-capable database before deployment.
+
+Under Opportunities & campus content, administrators create, edit, publish or archive graduate opportunities, bursaries, exam-prep links and scheduled sponsorships. Graduate and bursary applications use external HTTPS links and are not tracked in the app; eligibility is informational and published items disappear after their deadline. Resource links are organized by course code and name, not uploaded files. Check link safety, accuracy and permission to distribute materials before publication. Dates are entered in the administrator's local time and stored in UTC. Published sponsorships appear only during their scheduled interval on the selected wayfinding, timetable or notices placement, and only while the sponsoring company remains approved. Publishing is admin-only; drafts and archived items are hidden. Both applications must share a database. Test these workflows on an isolated database before deployment.
+
+Administrators can mark an existing active student account as a verified alumnus from Student accounts. Alumni must opt in separately before their career story appears in the student application.
+
+Under Academic records, administrators can import UTF-8 course-result CSV files with header `studentId,courseCode,courseName,academicYear,semester,grade,mark`; mark may be empty. Imports of up to 500 results are private drafts. Review all rows, then explicitly release or discard the batch. A later release supersedes matching student/course/year/semester results; batch source and actor information is retained. The system does not calculate academic standing or C.A from these grades. Both applications require the same transaction-capable database; test the workflow on an isolated database before use. The old student-app academic sync is disabled and legacy results are not automatically migrated.
+
+The undergraduate catalogue in `lib/campus/undergraduate-catalogue.mjs` lists all 12 schools and 111 programmes from the 2027 intake advert. Each programme is categorized under its school. Per request, each also has a matching entry in Courses for catalogue/timetable selection; these entries are not semester curriculum modules, which the advert does not list. The advert does not state programme campuses, so newly seeded programmes use Great East Road (`main`) provisionally; administrators should verify campus assignments.
+
+To insert any missing catalogue records without overwriting existing ones, run in PowerShell:
+
+```powershell
+$env:RUN_UNDERGRADUATE_CATALOGUE_SEED = "1"
+npm run seed:undergraduate-catalogue
+Remove-Item Env:RUN_UNDERGRADUATE_CATALOGUE_SEED
+```
+
+The catalogue seed reads `MONGODB_URL` and optional `DNS_SERVERS` from `.env` and `.env.local`, inserts schools/programmes transactionally, and stops on conflicts. To add the matching Courses entries, set `RUN_UNDERGRADUATE_COURSES_SEED=1` and run:
+
+```powershell
+$env:RUN_UNDERGRADUATE_COURSES_SEED = "1"
+npm run seed:undergraduate-courses
+Remove-Item Env:RUN_UNDERGRADUATE_COURSES_SEED
+```
+
+The Courses seed verifies the programme-to-school assignments, inserts missing entries in one transaction, preserves existing courses and aborts on conflicting codes or duplicate matches.
 
 The following legacy dealership documentation describes dormant compatibility modules, not the current campus workspace.
 
