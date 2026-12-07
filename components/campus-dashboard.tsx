@@ -271,8 +271,8 @@ export function CampusDashboard() {
         <div className="sidebar-bottom">
           <Link className="dealer-nav-item" href="/assessments"><BookOpen size={19} /><span>Quizzes, tests & exams</span></Link>
           <Link className="dealer-nav-item" href="/academic-records"><GraduationCap size={19} /><span>Academic records</span></Link>
-          <Link className="dealer-nav-item" href="/employers"><Building2 size={19} /><span>Companies & employers</span></Link>
-          <Link className="dealer-nav-item" href="/campus-content"><BookOpen size={19} /><span>Opportunities & campus content</span></Link>
+          <Link className="dealer-nav-item" href="/employers"><Building2 size={19} /><span>Campus sponsors</span></Link>
+          <Link className="dealer-nav-item" href="/campus-content"><BookOpen size={19} /><span>Campus content</span></Link>
           <button className="dealer-nav-item" onClick={() => setHelp(true)}><CircleHelp size={19} />Help & getting started</button>
           <div className="sidebar-profile">
             <span className="person-avatar dark-avatar">{initials(staffName)}</span>

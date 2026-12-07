@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/client/api";
 
-type Kind = "graduate" | "bursary" | "resource" | "sponsorship";
+type Kind = "resource" | "sponsorship";
 type Status = "draft" | "published" | "archived";
 type Row = {
   _id: string; kind: Kind; status: Status; revision: number; title: string; description: string;
@@ -15,7 +15,7 @@ type Form = {
   title: string; description: string; status: Status; organization: string; eligibility: string; url: string;
   deadline: string; courseCode: string; courseName: string; company: string; placement: string; startsAt: string; endsAt: string;
 };
-const labels: Record<Kind, string> = { graduate: "Graduate opportunities", bursary: "Bursaries", resource: "Exam-prep resources", sponsorship: "Sponsorships" };
+const labels: Record<Kind, string> = { resource: "Exam-prep resources", sponsorship: "Sponsorships" };
 const input = "mt-1 block w-full rounded border border-slate-300 px-3 py-2";
 const empty = (): Form => ({ title: "", description: "", status: "draft", organization: "", eligibility: "", url: "", deadline: "", courseCode: "", courseName: "", company: "", placement: "wayfinding", startsAt: "", endsAt: "" });
 function localDate(value?: string) {
@@ -26,7 +26,7 @@ function localDate(value?: string) {
 }
 
 export function CampusContentAdmin() {
-  const [kind, setKind] = useState<Kind>("graduate");
+  const [kind, setKind] = useState<Kind>("resource");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Data | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -55,9 +55,7 @@ export function CampusContentAdmin() {
       const common = { kind, title: form.title, description: form.description, status: form.status };
       const content = kind === "sponsorship"
         ? { ...common, company: form.company, placement: form.placement, startsAt: new Date(form.startsAt).toISOString(), endsAt: new Date(form.endsAt).toISOString() }
-        : kind === "resource"
-          ? { ...common, courseCode: form.courseCode, courseName: form.courseName, url: form.url }
-          : { ...common, organization: form.organization, eligibility: form.eligibility, url: form.url, deadline: new Date(form.deadline).toISOString() };
+        : { ...common, courseCode: form.courseCode, courseName: form.courseName, url: form.url };
       await api("/api/campus/content", { method: editing ? "PATCH" : "POST", body: editing ? { id: editing._id, revision: editing.revision, content } : content });
       setNotice("Saved."); reset(); await load();
     } catch (error) { setError(errorMessage(error)); }
@@ -70,8 +68,8 @@ export function CampusContentAdmin() {
   </label>;
 
   return <div className="mx-auto max-w-5xl space-y-5 p-6">
-    <h1 className="text-3xl font-bold">Opportunities & campus content</h1>
-    <p>Manage external opportunities, approved learning links and labelled campus sponsorships. Review content and permissions before publishing.</p>
+    <h1 className="text-3xl font-bold">Campus content</h1>
+    <p>Manage learning links and campus sponsorships. Student recruitment opportunities are managed on InternBridge.</p>
     <nav aria-label="Content categories" className="flex flex-wrap gap-2">
       {(Object.keys(labels) as Kind[]).map(item => <button key={item} type="button" disabled={busy} aria-pressed={kind === item} className={`rounded border px-3 py-2 ${kind === item ? "bg-emerald-700 text-white" : ""}`} onClick={() => { if (kind === item && page === 1) return; setKind(item); setPage(1); setData(null); setError(""); setNotice(""); reset(); }}>{labels[item]}</button>)}
     </nav>
@@ -84,7 +82,6 @@ export function CampusContentAdmin() {
         <h2 className="text-xl font-semibold">{editing ? "Edit" : "Add"} {labels[kind]}</h2>
         {field("title", kind === "sponsorship" ? "Sponsorship message" : "Title", "text", 200)}
         {field("description", "Description", "textarea", 5000)}
-        {(kind === "graduate" || kind === "bursary") && <>{field("organization", "Organization", "text", 160)}{field("eligibility", "Eligibility (informational)", "textarea", 2000)}{field("deadline", "Application deadline (your local time)", "datetime-local")}</>}
         {kind === "resource" && <>{field("courseCode", "Course code", "text", 40)}{field("courseName", "Course name", "text", 200)}</>}
         {kind !== "sponsorship" && field("url", "External HTTPS link", "url", 2048)}
         {kind === "sponsorship" && <>

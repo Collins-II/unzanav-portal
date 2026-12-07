@@ -17,7 +17,7 @@ type StoredContent = {
   updatedBy: mongoose.Types.ObjectId;
   revision: number;
 };
-const kinds = z.enum(["graduate", "bursary", "resource", "sponsorship"]);
+const kinds = z.enum(["resource", "sponsorship"]);
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 
 async function prepare(input: ContentInput) {
@@ -27,7 +27,6 @@ async function prepare(input: ContentInput) {
     }
     return { ...input, company: new mongoose.Types.ObjectId(input.company), startsAt: new Date(input.startsAt), endsAt: new Date(input.endsAt) };
   }
-  if (input.kind === "graduate" || input.kind === "bursary") return { ...input, deadline: new Date(input.deadline) };
   return { ...input, courseCode: input.courseCode.toUpperCase() };
 }
 
