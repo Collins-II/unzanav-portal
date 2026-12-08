@@ -10,7 +10,9 @@ export const tutorialGroupSchema = z.object({
   groupName: text(120), courseCode: code, topic: text(1000), leaderName: text(120),
 });
 export const bookingSchema = z.object({
-  roomId: objectId, purpose: z.enum(["Tutorial Group", "Event"]), title: text(120),
+  roomId: objectId, purpose: z.enum(["Tutorial Group", "Event"]),
+  // The student app treats the title as optional for tutorial groups; events must name the event (enforced in bookingPolicy).
+  title: z.string().trim().max(120).default(""),
   tutorialGroup: tutorialGroupSchema.optional(), attendees: z.number().int().min(1).max(10000),
   conversationId: objectId.nullish(),
   startTime: z.iso.datetime({ offset: true }).transform((value) => new Date(value)),
@@ -21,6 +23,7 @@ export type BookingInput = z.infer<typeof bookingSchema>;
 export function bookingPolicy(input: BookingInput, now = Date.now()): string | null {
   if (input.endTime <= input.startTime) return "End time must be after start time.";
   if (input.purpose === "Tutorial Group" && !input.tutorialGroup) return "Tutorial group details are required.";
+  if (input.purpose === "Event" && !input.title) return "Provide the event name.";
   const notice = input.startTime.getTime() - now;
   const hour = 3600000;
   if (input.purpose === "Tutorial Group" && notice < 48 * hour) return "Tutorial groups require at least 48 hours notice.";

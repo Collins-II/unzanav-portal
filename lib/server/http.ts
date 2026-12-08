@@ -19,8 +19,32 @@ export function errorResponse(error: unknown, headers?: HeadersInit) {
     const key = Object.keys((error as { keyValue?: object }).keyValue ?? {})[0];
     return NextResponse.json({ error: key ? `A record with this ${key} already exists.` : "Duplicate record." }, { status: 409, headers });
   }
+  if (isDatabaseUnavailable(error)) {
+    console.error("[api] database unavailable:", (error as Error).name);
+    return NextResponse.json(
+      { error: "The database is temporarily unavailable. Please try again shortly.", code: "DATABASE_UNAVAILABLE", retryable: true },
+      { status: 503, headers: { ...Object.fromEntries(new Headers(headers)), "Retry-After": "5" } },
+    );
+  }
   console.error("[api]", error);
   return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500, headers });
+}
+
+const DATABASE_UNAVAILABLE_ERRORS = new Set([
+  "MongoNetworkError",
+  "MongoNetworkTimeoutError",
+  "MongoServerSelectionError",
+  "MongooseServerSelectionError",
+  "MongoNotConnectedError",
+  "MongoTopologyClosedError",
+  "MongoPoolClearedError",
+  "MongoServerClosedError",
+]);
+
+export function isDatabaseUnavailable(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  if (DATABASE_UNAVAILABLE_ERRORS.has(error.name)) return true;
+  return error.name === "MongooseError" && /buffering timed out|connection .* closed/i.test(error.message);
 }
 
 /** Wraps a route handler so thrown HttpError/ZodError values become JSON error responses. */

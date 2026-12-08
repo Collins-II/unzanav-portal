@@ -22,6 +22,13 @@ test("events accept inclusive 7–14 day boundaries, reject outside them", () =>
   for (const days of [7, 10, 14]) assert.equal(bookingPolicy(input("Event", days), now), null);
   for (const days of [6, 15]) assert.match(bookingPolicy(input("Event", days), now) || "", /7–14/);
 });
+test("tutorial bookings may omit the title but events require a name", () => {
+  const tutorial = input("Tutorial Group", 3);
+  const parsed = bookingSchema.parse({ ...tutorial, title: "", startTime: tutorial.startTime.toISOString(), endTime: tutorial.endTime.toISOString() });
+  assert.equal(parsed.title, "");
+  assert.equal(bookingPolicy(parsed, now), null);
+  assert.match(bookingPolicy({ ...input("Event", 8), title: "" }, now) || "", /event name/);
+});
 test("booking end must follow start and stay within campus opening hours", () => {
   const booking = input("Event", 8);
   booking.endTime = booking.startTime;
