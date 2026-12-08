@@ -140,7 +140,7 @@ The forms include a `website` honeypot field. Public endpoints are rate-limited 
   - `/api/staff[/:id]`: add members, change role, activate or deactivate, reset passwords.
   - `GET /api/audit`
   - `POST /api/seed`: sample inventory, only when the database is empty.
-- `GET /api/health` reports database status (for uptime checks).
+- `GET /api/health` reports database status (for uptime checks). `vercel.json` schedules a cron ping every 5 minutes to keep the function and database pool warm (minute-level cron schedules require the Vercel Pro plan; on Hobby, use an external uptime pinger such as UptimeRobot or cron-job.org instead).
 
 ## Security notes
 
