@@ -1,7 +1,10 @@
-import { SettingsPanel } from "@/components/dealer/settings";
+import { CampusSettingsPanel } from "@/components/campus/settings-panel";
+import { requireStaff } from "@/lib/server/auth";
+import { CampusShell } from "@/components/campus/shell";
 
-export const metadata = { title: "Settings" };
+export const metadata = { title: "University settings" };
 
-export default function SettingsPage() {
-  return <SettingsPanel />;
+export default async function SettingsPage() {
+  const me = await requireStaff();
+  return <CampusShell title="Account & settings" activeHref="/admin/settings"><CampusSettingsPanel me={me} /></CampusShell>;
 }

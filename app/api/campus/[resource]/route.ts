@@ -2,13 +2,14 @@ import { type Model } from "mongoose";
 import { z } from "zod";
 import { requireStaff, hashPassword } from "@/lib/server/auth";
 import { handler, HttpError, readJson } from "@/lib/server/http";
-import { Announcement, Booking, Course, Department, Programme, Room, Student, Timetable } from "@/lib/campus/models";
+import { AcademicTerm, Announcement, Booking, Course, Department, Enrollment, Programme, Room, Student, Timetable } from "@/lib/campus/models";
 import { programmeAssignment } from "@/lib/campus/programme-service";
-import { lusakaTime, objectId, overlaps, resourceSchemas, type Resource } from "@/lib/campus/policy";
+import { lusakaTime, objectId, overlaps, resourceSchemas, studentCourseSelectionError, type Resource } from "@/lib/campus/policy";
 import { roomTransaction } from "@/lib/campus/service";
 import { scheduleSnapshot } from "@/lib/campus/schedule-service";
-import { allocationConflict } from "@/lib/campus/scheduler";
+import { allocationConflict, occursOnDate } from "@/lib/campus/scheduler";
 import { Assessment } from "@/lib/campus/assessment-models";
+import { unassignedLecturerPrefix } from "@/lib/campus/school-scheduler";
 
 const models = { rooms: Room, departments: Department, courses: Course, programmes: Programme, timetable: Timetable, announcements: Announcement, students: Student };
 type Context = { params: Promise<{ resource: string }> };
@@ -39,13 +40,69 @@ async function save(request: Request, context: Context, update: boolean) {
     data.role = "student";
     return roomTransaction([], async (session) => {
       const student = id ? await Student.findById(id).session(session) : null;
+      const selectionTouched = Object.hasOwn(body, "mainCourse") || Object.hasOwn(body, "electiveCourses");
+      if (id && !Object.hasOwn(body, "program")) {
+        delete data.program;
+        delete data.department;
+      }
+      if (id && !selectionTouched) {
+        delete data.mainCourse;
+        delete data.electiveCourses;
+      } else if (student && !Object.hasOwn(body, "mainCourse")) {
+        data.mainCourse = student.mainCourse ? String(student.mainCourse) : null;
+      } else if (student && !Object.hasOwn(body, "electiveCourses")) {
+        data.electiveCourses = student.electiveCourses?.map(String) ?? [];
+      }
       if (student?.passwordSetupRequired && data.status === "active" && !data.password) throw new HttpError(422, "Set a password before activating this imported student account.");
-      if (typeof data.program === "string" && data.program) {
-        if (!student || student.program !== data.program || await Programme.exists({ code: data.program.toUpperCase() }).session(session)) Object.assign(data, await programmeAssignment(data.program, session));
-        else if (!Object.hasOwn(body, "department")) data.department = student.department ?? "";
-      } else { data.campus = null; data.department = ""; }
+      if (student?.loginDisabled && data.loginDisabled === false && !data.password) throw new HttpError(422, "Set a new password before enabling student sign-in.");
+      if (!id || Object.hasOwn(body, "program")) {
+        if (typeof data.program === "string" && data.program) {
+          if (!student || student.program !== data.program || await Programme.exists({ code: data.program.toUpperCase() }).session(session)) Object.assign(data, await programmeAssignment(data.program, session));
+          else if (!Object.hasOwn(body, "department")) data.department = student.department ?? "";
+        } else { data.campus = null; data.department = ""; }
+      }
+      const selectionError = selectionTouched ? studentCourseSelectionError(data.mainCourse as string | null, data.electiveCourses as string[]) : null;
+      if (selectionError) throw new HttpError(422, selectionError);
+      if (selectionTouched && (data.mainCourse || (data.electiveCourses as string[]).length)) {
+        const programme = typeof data.program === "string"
+          ? await Programme.findOne({ code: data.program.toUpperCase() }).session(session).select("courses").lean()
+          : null;
+        if (!programme) throw new HttpError(422, "Select a study programme before assigning courses.");
+        const allowed = new Set((programme.courses ?? []).map(String));
+        const selected = [data.mainCourse, ...(data.electiveCourses as string[])].map(String);
+        if (selected.some((course) => !allowed.has(course))) {
+          throw new HttpError(422, "The main and elective courses must belong to the selected study programme.");
+        }
+      }
       const record = id ? await Student.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true, session }) : (await Student.create([data], { session }))[0];
       if (!record) throw new HttpError(404, "Student not found.");
+      const today = new Date().toISOString().slice(0, 10);
+      const term = selectionTouched
+        ? await AcademicTerm.findOne({ endsOn: { $gte: today } }).sort({ startsOn: 1 }).session(session).lean()
+          ?? await AcademicTerm.findOne().sort({ startsOn: -1 }).session(session).lean()
+        : null;
+      if (selectionTouched && term) {
+        const selected = [...new Set([record.mainCourse, ...record.electiveCourses].filter(Boolean).map(String))];
+        const existing = await Enrollment.find({
+          student: record._id, academicYear: term.academicYear, semester: term.semester,
+        }).session(session).select("course carryOver").lean();
+        const enrolled = new Set(existing.map((row) => String(row.course)));
+        const additions = selected.filter((course) => !enrolled.has(course));
+        const removals = existing.filter((row) => !row.carryOver && !selected.includes(String(row.course)));
+        const removalIds = removals.map((row) => row._id);
+        const affected = [...new Set([...additions, ...removals.map((row) => String(row.course))])];
+        if (affected.length && await Timetable.exists({
+          course: { $in: affected }, academicYear: term.academicYear, semester: term.semester,
+        }).session(session)) throw new HttpError(409, "Remove this term's affected course allocations before changing course selections, then regenerate sections.");
+        if (affected.length && await Assessment.exists({
+          audience: "enrolled", status: "published", course: { $in: affected },
+          academicYear: term.academicYear, semester: term.semester,
+        }).session(session)) throw new HttpError(409, "Unpublish this term's affected enrollment-based assessments before changing course selections.");
+        if (removalIds.length) await Enrollment.deleteMany({ _id: { $in: removalIds } }, { session });
+        if (additions.length) await Enrollment.insertMany(additions.map((course) => ({
+          student: record._id, course, academicYear: term.academicYear, semester: term.semester, carryOver: false,
+        })), { session });
+      }
       return { record: { _id: record._id } };
     });
   }
@@ -68,7 +125,7 @@ async function save(request: Request, context: Context, update: boolean) {
       const snapshot = await scheduleSnapshot(session);
       const published = await Timetable.find({ status: "published" }).session(session).lean();
       for (const row of snapshot.allocations.filter((allocation) => allocation.room === id && (allocation.id?.startsWith("assessment:") || published.some((item) => String(item._id) === allocation.id)))) {
-        const conflict = allocationConflict(row, snapshot.allocations.filter((allocation) => allocation.id?.startsWith("assessment:") || published.some((item) => String(item._id) === allocation.id)), snapshot.rooms);
+        const conflict = allocationConflict(row, snapshot.allocations.filter((allocation) => allocation.id?.startsWith("assessment:") || published.some((item) => String(item._id) === allocation.id)), snapshot.rooms, [], snapshot.assessmentWindows);
         if (conflict) throw new HttpError(409, `Room change would invalidate a published allocation: ${conflict}`);
       }
       return { record };
@@ -82,16 +139,30 @@ async function save(request: Request, context: Context, update: boolean) {
       if (!await Department.exists({ _id: data.department }).session(session)) throw new HttpError(422, "Department not found.");
       const snapshot = await scheduleSnapshot(session);
       const input = resourceSchemas.timetable.parse(body);
-      const suitability = allocationConflict({ ...input, id }, [], snapshot.rooms);
+      const previous = snapshot.allocations.find((row) => row.id === id);
+      const studentIds = previous?.studentIds;
+      if (studentIds?.length && (previous?.course !== input.course || previous.academicYear !== input.academicYear ||
+        previous.semester !== input.semester || input.classSize < studentIds.length)) {
+        throw new HttpError(422, "A section's course and term cannot be changed, and its class size cannot be below its enrollment.");
+      }
+      if (!studentIds?.length && await Enrollment.exists({ course: input.course, academicYear: input.academicYear, semester: input.semester }).session(session)) {
+        throw new HttpError(422, "Generate sections from enrolled students before scheduling this course.");
+      }
+      if (!studentIds?.length && snapshot.allocations.some((row) => row.studentIds?.length)) {
+        throw new HttpError(409, "Cannot save a rosterless allocation alongside enrolled sections.");
+      }
+      const allocation = { ...input, id, studentIds, startsOn: previous?.startsOn, endsOn: previous?.endsOn };
+      const suitability = allocationConflict(allocation, [], snapshot.rooms);
       if (suitability) throw new HttpError(422, suitability);
       if (data.status === "published") {
+        if (input.lecturer.toLowerCase().startsWith(unassignedLecturerPrefix.toLowerCase())) throw new HttpError(422, "Assign a lecturer before publishing this allocation.");
         const published = await Timetable.find({ status: "published" }).session(session).lean();
-        const conflict = allocationConflict({ ...input, id }, snapshot.allocations.filter((allocation) => allocation.id?.startsWith("assessment:") || published.some((row) => String(row._id) === allocation.id)), snapshot.rooms);
+        const conflict = allocationConflict(allocation, snapshot.allocations.filter((allocation) => allocation.id?.startsWith("assessment:") || published.some((row) => String(row._id) === allocation.id)), snapshot.rooms, [], snapshot.assessmentWindows);
         if (conflict) throw new HttpError(409, conflict);
         const bookings = await Booking.find({ room: data.room, status: { $in: ["pending", "confirmed"] }, endTime: { $gt: new Date() } }).session(session);
         const ids = bookings.filter((booking) => {
           const start = lusakaTime(booking.startTime), end = lusakaTime(booking.endTime);
-          return start.day === data.dayOfWeek && overlaps(start.time, end.time, String(data.startTime), String(data.endTime));
+          return start.day === data.dayOfWeek && occursOnDate(allocation, start.date) && overlaps(start.time, end.time, String(data.startTime), String(data.endTime));
         }).map((booking) => booking._id);
         if (ids.length) await Booking.updateMany({ _id: { $in: ids } }, { $set: { status: "cancelled", cancellationReason: "timetable_conflict" } }, { session });
       }
@@ -114,6 +185,9 @@ async function save(request: Request, context: Context, update: boolean) {
         if (resource === "courses" && id) {
           const previous = await Course.findById(id).session(session);
           if (previous && String(previous.department) !== data.department && await Assessment.exists({ course: id }).session(session)) throw new HttpError(409, "This course has assessment history; its department cannot be changed.");
+          if (previous && String(previous.department) !== data.department && await Programme.exists({ courses: id }).session(session)) {
+            throw new HttpError(409, "Remove this course from its study programmes before changing its school.");
+          }
         }
         if (resource === "courses" && id && await Timetable.exists({ course: id, department: { $ne: data.department } }).session(session)) {
           throw new HttpError(409, "Remove this course's timetable allocations before changing its department.");
@@ -122,8 +196,17 @@ async function save(request: Request, context: Context, update: boolean) {
           const previous = await Programme.findById(id).session(session);
           const department = await Department.findById(data.department).session(session);
           if (!previous || !department) throw new HttpError(404, "Programme or department not found.");
+          const removedCourses = (previous.courses ?? []).filter((course) => !(data.courses as string[]).includes(String(course)));
+          if (removedCourses.length && await Student.exists({
+            role: "student", program: previous.code,
+            $or: [{ mainCourse: { $in: removedCourses } }, { electiveCourses: { $in: removedCourses } }],
+          }).session(session)) throw new HttpError(409, "Students are assigned to one or more courses being removed from this programme.");
           if ((previous.code !== data.code || previous.campus !== data.campus || String(previous.department) !== data.department) && await Assessment.exists({ programme: previous.code }).session(session)) throw new HttpError(409, "This programme has assessment history; create a new programme rather than changing its assignment.");
           await Student.updateMany({ program: previous.code, role: "student" }, { $set: { program: data.code, campus: data.campus, department: department.code } }, { session });
+        }
+        if (resource === "programmes" && (data.courses as string[]).length) {
+          const courseCount = await Course.countDocuments({ _id: { $in: data.courses }, department: data.department }).session(session);
+          if (courseCount !== (data.courses as string[]).length) throw new HttpError(422, "Choose existing courses from the programme's school.");
         }
       }
       const record = id ? await model.findByIdAndUpdate(id, { $set: data }, { session, new: true, runValidators: true }) : (await model.create([data], { session }))[0];
@@ -155,7 +238,10 @@ export const DELETE = handler(async (request: Request, context: Context) => {
         const programme = await Programme.findById(id).session(session);
         if (programme && (await Assessment.exists({ programme: programme.code }).session(session) || await Student.exists({ program: programme.code, role: "student" }).session(session))) throw new HttpError(409, "This programme has students or assessment history.");
       }
-      if (resource === "courses" && await Timetable.exists({ course: id }).session(session)) throw new HttpError(409, "This course still has timetable allocations.");
+      if (resource === "courses" && (await Timetable.exists({ course: id }).session(session) || await Enrollment.exists({ course: id }).session(session) ||
+        await Programme.exists({ courses: id }).session(session) || await Student.exists({ $or: [{ mainCourse: id }, { electiveCourses: id }] }).session(session))) {
+        throw new HttpError(409, "This course is still used by a programme, student assignment, timetable or enrollment.");
+      }
       if (!(await model.deleteOne({ _id: id }, { session })).deletedCount) throw new HttpError(404, "Record not found.");
       return { deleted: true };
     });
@@ -163,6 +249,16 @@ export const DELETE = handler(async (request: Request, context: Context) => {
   if (resource === "timetable") {
     const row = await Timetable.findById(id);
     if (!row) throw new HttpError(404, "Record not found.");
+    if (row.enrollmentManaged) {
+      await requireStaff("admin");
+      if (new URL(request.url).searchParams.get("entireCourse") !== "true") throw new HttpError(422, "Remove all sections of this course and term together.");
+      return roomTransaction([], async (session) => {
+        const current = await Timetable.findById(id).session(session);
+        if (!current) throw new HttpError(404, "Record not found.");
+        const result = await Timetable.deleteMany({ course: current.course, academicYear: current.academicYear, semester: current.semester, enrollmentManaged: true }, { session });
+        return { deleted: true, count: result.deletedCount };
+      });
+    }
     return roomTransaction([String(row.room)], async (session) => {
       await model.deleteOne({ _id: id }, { session });
       return { deleted: true };

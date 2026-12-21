@@ -79,7 +79,7 @@ npm run dev            # http://localhost:3001
 ```
 
 1. Set `NEXTAUTH_SECRET`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The first sign-in creates that admin account if no staff exist yet. Afterwards, remove `ADMIN_PASSWORD` from the environment and manage the team in **Settings → Team**.
-2. Under **Inventory**, an empty database offers **Load sample inventory** so the website has something to show.
+2. Under **Inventory**, add and publish your verified vehicle listings.
 3. Start the customer site (`../car-web`, port 3000) with `NEXT_PUBLIC_PORTAL_URL=http://localhost:3001`.
 
 Scripts: `npm run dev`, `npm run build`, `npm start` (port 3001), `npm run lint`, `npm run typecheck`.
@@ -139,7 +139,6 @@ The forms include a `website` honeypot field. Public endpoints are rate-limited 
   - `/api/settings`, plus `POST /api/settings/rates` to refresh live rates.
   - `/api/staff[/:id]`: add members, change role, activate or deactivate, reset passwords.
   - `GET /api/audit`
-  - `POST /api/seed`: sample inventory, only when the database is empty.
 - `GET /api/health` reports database status (for uptime checks). `vercel.json` schedules a cron ping every 5 minutes to keep the function and database pool warm (minute-level cron schedules require the Vercel Pro plan; on Hobby, use an external uptime pinger such as UptimeRobot or cron-job.org instead).
 
 ## Security notes

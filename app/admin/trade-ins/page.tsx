@@ -1,5 +1,5 @@
-﻿import { TradeIns } from "@/components/dealer/trade-ins";
+﻿import { notFound } from "next/navigation";
 
-export default function TradeInsPage() {
-  return <TradeIns />;
+export default function LegacyDealerTradeInsPage() {
+  notFound();
 }

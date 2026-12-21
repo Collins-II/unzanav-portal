@@ -97,7 +97,7 @@ export default function LocationPicker({ value, locations, campusId, disabled = 
     next.fitBounds(selectedCampus.bounds, { padding: [5, 5] });
     next.setMinZoom(next.getZoom());
     next.setZoom(Math.min(next.getZoom() + 1, 19));
-    const outline = L.polygon(selectedCampus.polygon.map(([longitude, latitude]) => [latitude, longitude]), { color: "#2563eb", fillOpacity: 0.08, interactive: false }).addTo(next);
+    const outline = L.polygon(selectedCampus.polygon.map(([longitude, latitude]) => [latitude, longitude]), { color: "#008236", fillOpacity: 0.08, interactive: false }).addTo(next);
     const mask = L.polygon([
       [[-90, -180], [-90, 180], [90, 180], [90, -180]],
       selectedCampus.polygon.map(([longitude, latitude]): L.LatLngTuple => [latitude, longitude]),

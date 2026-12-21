@@ -13,8 +13,11 @@ test("assessment schema validates exact correct-option bounds and delivery requi
   assert.equal(assessmentSchema.safeParse({ ...input, questions: [] }).success, false);
   assert.equal(assessmentSchema.safeParse({ ...input, mode: "in_person" }).success, false);
   assert.equal(assessmentSchema.safeParse({ ...input, mode: "in_person", room: input.course, questions: [] }).success, true);
+  assert.equal(assessmentSchema.safeParse({ ...input, mode: "in_person", room: input.course, questions: [], endTime: "2030-01-01T10:00:30Z" }).success, false);
   assert.equal(assessmentSchema.safeParse({ ...input, room: input.course }).success, false);
   assert.equal(assessmentSchema.safeParse({ ...input, durationMinutes: 121 }).success, false);
+  assert.equal(assessmentSchema.safeParse({ ...input, audience: "enrolled" }).success, false);
+  assert.equal(assessmentSchema.safeParse({ ...input, audience: "enrolled", academicYear: "2030", semester: "1" }).success, true);
 });
 test("authoritative marking handles wrong, unanswered and extra answers without extra credit", () => {
   const questions = assessmentSchema.parse(input).questions;

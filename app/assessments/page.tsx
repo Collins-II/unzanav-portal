@@ -1,6 +1,7 @@
-import Link from "next/link";
 import { AssessmentPanel } from "@/components/campus/assessment-panel";
+import { CampusShell } from "@/components/campus/shell";
 
+export const metadata = { title: "Quizzes & examinations" };
 export default function AssessmentsPage() {
-  return <main className="dealer-main"><Link href="/" className="text-link">Back to campus workspace</Link><AssessmentPanel /></main>;
+  return <CampusShell title="Quizzes & examinations" activeHref="/assessments"><AssessmentPanel /></CampusShell>;
 }

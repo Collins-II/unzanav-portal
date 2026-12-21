@@ -1,7 +1,10 @@
-import Link from "next/link";
-import { AcademicImport } from "@/components/campus/academic-import";
-import { GradeImport } from "@/components/campus/grade-import";
+import { CampusShell } from "@/components/campus/shell";
+import { AcademicWorkspace } from "@/components/campus/academic-workspace";
+import { academicTab } from "@/lib/campus/navigation";
 
-export default function AcademicRecordsPage() {
-  return <main className="dealer-main"><Link href="/" className="text-link">Back to campus workspace</Link><GradeImport /><AcademicImport /></main>;
+export const metadata = { title: "Academic records" };
+
+export default async function AcademicRecordsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const params = await searchParams;
+  return <CampusShell title="Academic records" activeHref="/academic-records" adminOnly><AcademicWorkspace tab={academicTab(params.tab)} /></CampusShell>;
 }

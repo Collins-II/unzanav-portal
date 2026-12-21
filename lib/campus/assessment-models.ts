@@ -5,6 +5,8 @@ const assessmentSchema = new Schema({
   mode: { type: String, enum: ["in_person", "online"], required: true },
   course: { type: Schema.Types.ObjectId, ref: "CampusCourse", required: true },
   programme: { type: String, required: true }, department: { type: Schema.Types.ObjectId, ref: "CampusDepartment", required: true },
+  audience: { type: String, enum: ["programme_year", "enrolled"], default: "programme_year" },
+  academicYear: { type: String, default: "" }, semester: { type: String, default: "" },
   year: { type: String, required: true }, cohort: { type: String, required: true }, lecturer: { type: String, required: true },
   campus: { type: String, enum: ["main", "ridgeway"], required: true },
   room: { type: Schema.Types.ObjectId, ref: "CampusRoom", default: null }, classSize: { type: Number, required: true },
@@ -22,4 +24,8 @@ const attemptSchema = new Schema({
 }, { timestamps: true, collection: "assessmentattempts" });
 attemptSchema.index({ assessment: 1, student: 1 }, { unique: true });
 export const Assessment = (mongoose.models.CampusAssessment as mongoose.Model<InferSchemaType<typeof assessmentSchema>>) || mongoose.model("CampusAssessment", assessmentSchema);
+if (!Assessment.schema.path("audience")) Assessment.schema.add({
+  audience: { type: String, enum: ["programme_year", "enrolled"], default: "programme_year" },
+  academicYear: { type: String, default: "" }, semester: { type: String, default: "" },
+});
 export const AssessmentAttempt = (mongoose.models.CampusAssessmentAttempt as mongoose.Model<InferSchemaType<typeof attemptSchema>>) || mongoose.model("CampusAssessmentAttempt", attemptSchema);

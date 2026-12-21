@@ -38,7 +38,7 @@ export function LoginForm() {
     <main className="login-page">
       <div className="login-card">
         <div className="login-brand"><BrandLogo /></div>
-        <p>UNZA · Authorized staff access ·</p>
+        <div className="login-intro"><h1>Welcome to UNZA Central</h1><p>Your university administration workspace.</p></div>
         <form onSubmit={submit}>
           <label className="form-field"><span>{t("login.email")}</span><input name="email" type="email" autoComplete="username" required autoFocus /></label>
           <label className="form-field"><span>{t("login.password")}</span><input name="password" type="password" autoComplete="current-password" required /></label>

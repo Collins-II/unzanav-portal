@@ -1,12 +1,12 @@
 import "server-only";
 import { z } from "zod";
 import { Assessment, AssessmentAttempt } from "./assessment-models";
-import { Course, Programme, Student } from "./models";
+import { AcademicTerm, Course, Enrollment, Programme, Student } from "./models";
 import { assessmentSchema, attemptDeadline, markAnswers, type AssessmentInput } from "./assessment-policy";
 import { objectId, lusakaTime } from "./policy";
 import { roomTransaction } from "./service";
 import { scheduleSnapshot } from "./schedule-service";
-import { allocationConflict, type Allocation } from "./scheduler";
+import { allocationConflict, overlapsAssessmentWindow, type Allocation } from "./scheduler";
 import { HttpError } from "@/lib/server/http";
 import { campusFor } from "./geography";
 
@@ -20,21 +20,37 @@ export async function saveAssessment(raw: unknown, id?: string) {
     const programme = await Programme.findOne({ code: input.programme }).session(session);
     const course = await Course.findById(input.course).session(session);
     if (!programme || !course || String(course.department) !== String(programme.department)) throw new HttpError(422, "Choose a course in the study programme's department.");
+    if (input.audience === "enrolled" && !await AcademicTerm.exists({ academicYear: input.academicYear, semester: input.semester }).session(session)) {
+      throw new HttpError(422, "Create the selected academic term before using its course enrollments.");
+    }
     if (input.status === "published") {
       if (input.startTime <= new Date()) throw new HttpError(422, "Publish before the assessment starts.");
       const audienceConflict = await Assessment.exists({
         _id: { $ne: id }, status: "published", startTime: { $lt: input.endTime }, endTime: { $gt: input.startTime },
-        $or: [{ programme: input.programme, year: input.year }, { lecturer: input.lecturer }],
+        $or: [{ lecturer: input.lecturer }, ...(input.audience === "programme_year" ? [{ audience: { $ne: "enrolled" }, programme: input.programme, year: input.year }] : [])],
       }).session(session);
       if (audienceConflict) throw new HttpError(409, "This audience or lecturer already has an assessment during that window.");
+      const students = input.audience === "enrolled"
+        ? await Enrollment.find({ course: input.course, academicYear: input.academicYear, semester: input.semester }).select("student").session(session).lean()
+        : await Student.find({ role: "student", status: "active", program: input.programme, year: input.year }).select("_id").session(session).lean();
+      const studentIds = students.map((row) => "student" in row ? String(row.student) : String(row._id));
+      if (input.audience === "enrolled" && !studentIds.length) throw new HttpError(422, "No students are enrolled in this course for the selected term.");
+      if (input.audience === "enrolled" && input.mode === "in_person" && studentIds.length > input.classSize) throw new HttpError(422, "Class size must accommodate all enrolled students.");
+      const snapshot = await scheduleSnapshot(session);
+      const window = { id, start: input.startTime.getTime(), end: input.endTime.getTime(), studentIds: new Set(studentIds) };
+      const audienceSet = new Set(studentIds);
+      if (snapshot.assessmentAudiences.some((other) => other.id !== id && window.start < other.end && window.end > other.start && [...other.studentIds].some((student) => audienceSet.has(student)))) {
+        throw new HttpError(409, "An enrolled student has another assessment during this window.");
+      }
       if (input.room) {
-        const snapshot = await scheduleSnapshot(session);
         const room = snapshot.rooms.find((room) => room.id === input.room);
         if (!room?.point || campusFor(room.point)?.id !== programme.campus) throw new HttpError(422, "Choose a room on the programme's assigned campus.");
         const start = lusakaTime(input.startTime), end = lusakaTime(input.endTime);
-        const candidate: Allocation = { ...input, id: id ? `assessment:${id}` : undefined, room: input.room, department: String(programme.department), academicYear: "", semester: "", dayOfWeek: start.day, startTime: start.time, endTime: end.time };
-        const error = allocationConflict(candidate, snapshot.allocations, snapshot.rooms, snapshot.bookings);
+        const candidate: Allocation = { ...input, id: id ? `assessment:${id}` : undefined, room: input.room, department: String(programme.department), academicYear: "", semester: "", dayOfWeek: start.day, startTime: start.time, endTime: end.time, startsOn: start.date, endsOn: start.date, studentIds };
+        const error = allocationConflict(candidate, snapshot.allocations, snapshot.rooms, snapshot.bookings, snapshot.assessmentWindows.filter((item) => item.id !== id));
         if (error) throw new HttpError(409, error);
+      } else if (snapshot.allocations.some((row) => !row.id?.startsWith("assessment:") && overlapsAssessmentWindow(row, window))) {
+        throw new HttpError(409, "An enrolled student has a teaching session during this assessment window.");
       }
     }
     const data = { ...input, campus: programme.campus, department: programme.department };
@@ -53,11 +69,15 @@ export async function studentAssessments(identity: StudentIdentity, action?: z.i
   return roomTransaction([], async (session) => {
     const student = await Student.findOne({ _id: identity.id, role: "student", status: "active" }).session(session);
     if (!student) throw new HttpError(403, "An active student account is required.");
-    const assessments = await Assessment.find({ status: "published", programme: student.program, year: student.year }).sort({ startTime: 1 }).session(session).lean();
+    const enrollments = await Enrollment.find({ student: student._id }).select("course academicYear semester").session(session).lean();
+    const assessments = await Assessment.find({ status: "published", $or: [
+      { audience: { $ne: "enrolled" }, programme: student.program, year: student.year },
+      ...enrollments.map((row) => ({ audience: "enrolled", course: row.course, academicYear: row.academicYear, semester: row.semester })),
+    ] }).sort({ startTime: 1 }).session(session).lean();
     const now = new Date();
     if (action) {
       const assessment = assessments.find((assessment) => String(assessment._id) === action.assessmentId);
-      if (!assessment || assessment.mode !== "online") throw new HttpError(404, "Online assessment not available for your programme and year.");
+      if (!assessment || assessment.mode !== "online") throw new HttpError(404, "Online assessment not available for your audience.");
       let attempt = await AssessmentAttempt.findOne({ assessment: assessment._id, student: student._id }).session(session);
       if (action.action === "start" && !attempt) {
         if (now < assessment.startTime || now >= assessment.endTime) throw new HttpError(409, "This assessment is not currently open.");

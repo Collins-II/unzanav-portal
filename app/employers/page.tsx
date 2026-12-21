@@ -1,6 +1,7 @@
-import Link from "next/link";
 import { EmployerAdmin } from "@/components/campus/employer-admin";
+import { CampusShell } from "@/components/campus/shell";
 
+export const metadata = { title: "Campus sponsors" };
 export default function EmployersPage() {
-  return <main className="dealer-main"><Link href="/" className="text-link">Back to campus workspace</Link><EmployerAdmin /></main>;
+  return <CampusShell title="Campus sponsors" activeHref="/employers" adminOnly><div className="central-module-panel"><EmployerAdmin /></div></CampusShell>;
 }

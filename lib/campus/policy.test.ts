@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bookingPolicy, bookingSchema, lusakaTime, overlaps, resourceSchemas } from "./policy.ts";
+import { bookingPolicy, bookingSchema, lusakaTime, overlaps, resourceSchemas, studentCourseSelectionError } from "./policy.ts";
 
 const now = Date.parse("2026-10-28T08:00:00Z");
 function input(purpose: "Event" | "Tutorial Group", days: number) {
@@ -69,4 +69,17 @@ test("programme catalogue requires explicit supported campus and forbids forged 
   assert.equal(resourceSchemas.programmes.parse({ code: "med", name: "Medicine", department: "123456789012345678901234", campus: "ridgeway" }).code, "MED");
   assert.equal(resourceSchemas.programmes.safeParse({ code: "MED", name: "Medicine", department: "123456789012345678901234", campus: "unknown" }).success, false);
   assert.equal(resourceSchemas.students.safeParse({ studentId: "TEST", name: "Test", email: "test@example.invalid", status: "active", campus: "main" }).success, false);
+  assert.equal(resourceSchemas.students.safeParse({
+    studentId: "TEST", name: "Test", email: "test@example.invalid", status: "active",
+    electiveCourses: ["123456789012345678901234", "123456789012345678901234"],
+  }).success, false);
+});
+
+test("student course selection requires a main course and at least four distinct electives", () => {
+  const electives = Array.from({ length: 4 }, (_, index) => String(index + 2).padStart(24, "0"));
+  assert.equal(studentCourseSelectionError(null, []), null);
+  assert.match(studentCourseSelectionError(null, electives)!, /main course/i);
+  assert.match(studentCourseSelectionError(electives[0], electives.slice(1))!, /at least four/i);
+  assert.match(studentCourseSelectionError(electives[0], electives)!, /cannot also be/i);
+  assert.equal(studentCourseSelectionError("000000000000000000000001", electives), null);
 });

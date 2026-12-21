@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage } from "@/lib/client/api";
+import { api, errorMessage, exportCsv } from "@/lib/client/api";
 
 type Row = { studentId: string; courseCode: string; courseName: string; academicYear: string; semester: string; grade: string; mark: string };
 type Batch = { _id: string; rows: Row[]; source: string; status: "draft" | "released" | "discarded"; createdAt: string; releasedAt?: string };
@@ -67,6 +67,7 @@ export function GradeImport() {
     <h2 className="text-2xl font-bold">Course result imports</h2>
     <p>Upload an authoritative UTF-8 CSV with the exact header <code>studentId,courseCode,courseName,academicYear,semester,grade,mark</code>. Mark may be blank; up to 500 results per file. No C.A or standing is calculated.</p>
     <p>Imports remain private drafts until released. Releasing a later result for the same student, course, year and semester replaces the displayed result; batches remain in the audit history.</p>
+    <button type="button" className="secondary-button" onClick={() => exportCsv("unza-results-template.csv", [["studentId", "courseCode", "courseName", "academicYear", "semester", "grade", "mark"]])}>Download CSV template</button>
     {error && <p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded bg-green-50 p-3 text-green-800">{notice}</p>}
     <form onSubmit={submit} className="space-y-4 rounded-lg border p-5">

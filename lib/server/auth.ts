@@ -110,13 +110,19 @@ export const authOptions: NextAuthOptions = {
 
 export type StaffSession = { id: string; name: string; email: string; role: Role };
 
-/** Resolves the signed-in staff member, re-checking the database so deactivated accounts lose access immediately. */
-export async function requireStaff(role?: Role): Promise<StaffSession> {
+/** Resolves an active campus account and refreshes its current role from the database. */
+export async function requireAccount(): Promise<StaffSession> {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new HttpError(401, "Please sign in to continue.");
   await connectToDatabase();
   const user = await Staff.findById(session.user.id).lean();
   if (!user || !user.active) throw new HttpError(401, "Your account is no longer active.");
-  if (role === "admin" && user.role !== "admin") throw new HttpError(403, "Only administrators can do this.");
   return { id: user._id.toString(), name: user.name, email: user.email, role: user.role as Role };
+}
+
+export async function requireStaff(role?: "admin"): Promise<StaffSession> {
+  const user = await requireAccount();
+  if (user.role === "lecturer") throw new HttpError(403, "Lecturer accounts can only access the lecturer inbox.");
+  if (role === "admin" && user.role !== "admin") throw new HttpError(403, "Only administrators can do this.");
+  return user;
 }

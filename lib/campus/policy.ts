@@ -43,6 +43,17 @@ export function overlaps(start: string, end: string, otherStart: string, otherEn
 }
 
 const status = z.enum(["draft", "published"]);
+const uniqueCourseIds = z.array(objectId).max(100).default([]).refine(
+  (courses) => new Set(courses).size === courses.length,
+  "A course cannot be selected more than once.",
+);
+export function studentCourseSelectionError(mainCourse: string | null, electiveCourses: string[]) {
+  if (!mainCourse && !electiveCourses.length) return null;
+  if (!mainCourse) return "Select a main course before assigning electives.";
+  if (electiveCourses.length < 4) return "Select at least four elective courses.";
+  if (electiveCourses.includes(mainCourse)) return "The main course cannot also be an elective course.";
+  return null;
+}
 export const resourceSchemas = {
   rooms: z.object({
     name: text(120), code, building: text(120), floor: z.number().int().min(-10).max(200).default(0),
@@ -55,7 +66,7 @@ export const resourceSchemas = {
     .transform((room) => hasTeachingProperties(room.spaceType) ? room : { ...room, capacity: 0, equipment: [] }),
   departments: z.object({ code, name: text(120) }).strict(),
   courses: z.object({ code, title: text(160), department: objectId }).strict(),
-  programmes: z.object({ code, name: text(160), department: objectId, campus: z.enum(["main", "ridgeway"]) }).strict(),
+  programmes: z.object({ code, name: text(160), department: objectId, campus: z.enum(["main", "ridgeway"]), courses: uniqueCourseIds }).strict(),
   timetable: z.object({
     academicYear: text(30), semester: text(30), department: objectId, course: objectId, room: objectId,
     cohort: text(100), lecturer: text(120), dayOfWeek: z.number().int().min(0).max(6),
@@ -69,7 +80,10 @@ export const resourceSchemas = {
     studentId: code, name: text(120), email: z.email().transform((value) => value.toLowerCase()),
     password: z.string().min(10).max(128).optional(), department: z.string().trim().max(120).default(""),
     program: z.string().trim().max(120).default(""), year: z.string().trim().max(30).default(""),
+    mainCourse: z.union([objectId, z.literal("")]).default("").transform((value) => value || null),
+    electiveCourses: uniqueCourseIds,
     phone: z.string().trim().max(30).default(""), status: z.enum(["active", "pending", "inactive"]),
+    loginDisabled: z.boolean().optional(),
     alumniVerified: z.boolean().optional(),
   }).strict(),
 };

@@ -1,8 +1,8 @@
-import { Suspense } from "react";
-import { Inbox } from "@/components/dealer/inbox";
+import { LecturerInbox } from "@/components/campus/lecturer-inbox";
+import { CampusShell } from "@/components/campus/shell";
 
-export const metadata = { title: "Messages" };
+export const metadata = { title: "Lecturer messages" };
 
-export default function MessagesPage() {
-  return <Suspense><Inbox /></Suspense>;
+export default async function MessagesPage() {
+  return <CampusShell title="Lecturer messages" activeHref="/messages"><LecturerInbox mode="staff" /></CampusShell>;
 }

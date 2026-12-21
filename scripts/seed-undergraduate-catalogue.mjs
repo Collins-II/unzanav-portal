@@ -64,6 +64,7 @@ try {
             name,
             department: department._id,
             campus: "main",
+            courses: [],
             createdAt: new Date(),
             updatedAt: new Date(),
           }, { session });

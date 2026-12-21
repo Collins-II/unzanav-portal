@@ -60,6 +60,7 @@ try {
       if (!programme || programme.name !== row.title || String(programme.department) !== String(row.department._id)) {
         throw new Error(`Study programme ${row.title} is missing or assigned to a different school.`);
       }
+      row.programmeId = programme._id;
     }
 
     const existingCourses = await courses.find({
@@ -69,6 +70,7 @@ try {
       ],
     }, { session }).toArray();
     const inserts = [];
+    const courseByEntryCode = new Map();
     let existing = 0;
     const now = new Date();
 
@@ -86,25 +88,57 @@ try {
       if (byCode[0] && byTitle[0] && String(byCode[0]._id) !== String(byTitle[0]._id)) {
         throw new Error(`Multiple course records match ${row.title} under ${row.school.name}.`);
       }
-      if (byCode[0] || byTitle[0]) existing++;
+      const match = byCode[0] || byTitle[0];
+      if (match) {
+        existing++;
+        courseByEntryCode.set(row.code, match._id);
+      }
       else {
-        inserts.push({
+        const course = {
           _id: new mongoose.Types.ObjectId(),
           code: row.code,
           title: row.title,
           department: row.department._id,
           createdAt: now,
           updatedAt: now,
-        });
+        };
+        inserts.push(course);
+        courseByEntryCode.set(row.code, course._id);
       }
     }
 
     if (inserts.length) await courses.insertMany(inserts, { session });
-    return { createdCourses: inserts.length, existingCourses: existing, schools: schoolCodes.length, programmes: rows.length };
+    let linkedProgrammes = 0;
+    for (const row of rows) {
+      const courseId = courseByEntryCode.get(row.code);
+      const result = await programmes.updateOne(
+        { _id: row.programmeId, courses: { $ne: courseId } },
+        { $addToSet: { courses: courseId }, $set: { updatedAt: now } },
+        { session },
+      );
+      linkedProgrammes += result.modifiedCount;
+    }
+    const users = mongoose.connection.collection("users");
+    const missingMainCourse = await users.updateMany(
+      { role: "student", mainCourse: { $exists: false } },
+      { $set: { mainCourse: null } },
+      { session },
+    );
+    const missingElectives = await users.updateMany(
+      { role: "student", electiveCourses: { $exists: false } },
+      { $set: { electiveCourses: [] } },
+      { session },
+    );
+    return {
+      createdCourses: inserts.length, existingCourses: existing, linkedProgrammes,
+      normalizedStudentFields: missingMainCourse.modifiedCount + missingElectives.modifiedCount,
+      schools: schoolCodes.length, programmes: rows.length,
+    };
   });
 
   console.log("Programme-level course seed completed:", result);
-  console.log("Each Course mirrors its Study Programme and is linked to the same School; no curriculum modules were inferred.");
+  console.log("Each Course mirrors its Study Programme and is linked to the same School and programme; no curriculum modules were inferred.");
+  console.log("Existing students receive null/empty course-selection fields without inventing academic selections.");
   console.log("Existing course records were preserved.");
 } finally {
   await mongoose.disconnect();

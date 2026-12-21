@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowDownToLine, ArrowRight, ArrowUpRight, CalendarCheck, CalendarDays, CarFront, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, DatabaseZap, EyeOff, Fuel, Gauge, LayoutGrid, List, Loader2, MessagesSquare, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Star, Trash2, TrendingUp, UsersRound, Wallet, X } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowRight, ArrowUpRight, CalendarCheck, CalendarDays, CarFront, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, EyeOff, Fuel, Gauge, LayoutGrid, List, MessagesSquare, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Star, Trash2, TrendingUp, UsersRound, Wallet, X } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { LEAD_SOURCES, LEAD_STAGES, initials, localDate, vehicleTitle, type Vehicle, type WorkspaceData } from "@/lib/domain";
@@ -86,15 +86,15 @@ function RevenueChart({ data, money, locale, months, setMonths }: { data: Worksp
           <AreaChart data={chart} margin={{ top: 15, right: 10, left: 5, bottom: 0 }}>
             <defs>
               <linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#2379d6" stopOpacity={0.24} />
-                <stop offset="100%" stopColor="#2379d6" stopOpacity={0.01} />
+                <stop offset="0%" stopColor="#008236" stopOpacity={0.24} />
+                <stop offset="100%" stopColor="#008236" stopOpacity={0.01} />
               </linearGradient>
             </defs>
             <CartesianGrid vertical={false} stroke="#eceeef" strokeDasharray="4 4" />
             <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: "#96989b", fontSize: 11 }} dy={8} />
             <YAxis axisLine={false} tickLine={false} width={64} tick={{ fill: "#96989b", fontSize: 10 }} tickFormatter={(v: number) => money(v, true)} />
             <Tooltip contentStyle={{ borderRadius: 10, border: "1px solid #e7eaec", fontSize: 12 }} formatter={(value) => [money(Number(value)), "Revenue"]} />
-            <Area type="monotone" dataKey="revenue" stroke="#2379d6" strokeWidth={2.5} fill="url(#revenueFill)" />
+            <Area type="monotone" dataKey="revenue" stroke="#008236" strokeWidth={2.5} fill="url(#revenueFill)" />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -110,7 +110,7 @@ function InventorySummary({ data }: { data: WorkspaceData }) {
   return (
     <section className="dealer-panel inventory-summary">
       <PanelHeading title="Inventory breakdown" subtitle="A snapshot of your showroom" />
-      <div className="inventory-donut" style={{ background: `conic-gradient(#1769c2 0% ${available}%, #9bbfea ${available}% ${available + reserved}%, #e6e9ec ${available + reserved}% 100%)` }} role="img" aria-label={counts.map((c) => `${c.count} ${c.status}`).join(", ")}><div><strong>{total}</strong><span>Total vehicles</span></div></div>
+      <div className="inventory-donut" style={{ background: `conic-gradient(#008236 0% ${available}%, #91c9a3 ${available}% ${available + reserved}%, #e6e9ec ${available + reserved}% 100%)` }} role="img" aria-label={counts.map((c) => `${c.count} ${c.status}`).join(", ")}><div><strong>{total}</strong><span>Total vehicles</span></div></div>
       <div className="inventory-legend">{counts.map((item, i) => <div key={item.status}><span><i className={`legend-dot dot-${i}`} />{item.status}</span><strong>{item.count}<small>{Math.round(item.count / (total || 1) * 100)}%</small></strong></div>)}</div>
       <Link className="inventory-manage" href="/admin/inventory">Manage inventory<ArrowRight size={15} /></Link>
     </section>
@@ -173,7 +173,6 @@ function PortalView({ data, section, initialSearch }: { data: WorkspaceData; sec
     .sort((a, b) => (appointmentScope === "all" ? -1 : 1) * `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
   const todayAppointments = data.appointments.filter((a) => a.date === today && a.status === "Scheduled").sort((a, b) => a.time.localeCompare(b.time));
   const requested = data.appointments.filter((a) => a.status === "Requested");
-  const isAdmin = data.me.role === "admin";
 
   async function run(key: string, request: () => Promise<unknown>, message: string) {
     setBusy(key);
@@ -188,8 +187,6 @@ function PortalView({ data, section, initialSearch }: { data: WorkspaceData; sec
   }
   const changeLeadStage = (id: string, stage: string) => run(`lead-${id}`, () => api(`/api/leads/${id}`, { method: "PATCH", body: { stage } }), "Lead stage updated.");
   const setAppointmentStatus = (id: string, status: string, message: string) => run(`appt-${id}`, () => api(`/api/appointments/${id}`, { method: "PATCH", body: { status } }), message);
-  const loadSample = () => run("seed", () => api("/api/seed", { method: "POST" }), "Sample inventory loaded. It's now live on your website.");
-
   function exportData() {
     const slug = data.settings.dealership.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     const base = data.settings.currency;
@@ -224,8 +221,6 @@ function PortalView({ data, section, initialSearch }: { data: WorkspaceData; sec
     { label: "Unread messages", value: String(data.unreadMessages).padStart(2, "0"), icon: MessagesSquare, detail: `${requested.length} test-drive requests waiting`, trend: "Inbox", positive: true, link: "/messages" },
   ];
   const hasLiveInventory = data.vehicles.some((v) => v.status !== "Sold");
-  const sampleButton = isAdmin && !data.vehicles.length && <button className="secondary-button" disabled={busy === "seed"} onClick={() => void loadSample()}>{busy === "seed" ? <Loader2 size={15} className="spin" /> : <DatabaseZap size={15} />}{t("action.loadSample")}</button>;
-
   return <div className="portal-content">
     <div className="page-heading">
       <div><div className="eyebrow">{section === "dashboard" ? <><span className="eyebrow-line" /> YOUR BUSINESS, AT A GLANCE</> : data.settings.dealership.toUpperCase()}</div><h1>{t(`title.${section}` as MessageKey)}{section === "dashboard" && <span className="heading-dot">.</span>}</h1><p>{t(`sub.${section}` as MessageKey)}</p></div>
@@ -242,7 +237,7 @@ function PortalView({ data, section, initialSearch }: { data: WorkspaceData; sec
       <section className="recent-inventory">
         <div className="section-heading"><div><h2>Recently added vehicles <span>{data.vehicles.filter((v) => v.status !== "Sold").length}</span></h2><p>Fresh arrivals. Ready for their next chapter.</p></div><Link className="text-link" href="/admin/inventory">View inventory <ArrowUpRight size={15} /></Link></div>
         <div className="vehicle-grid">{data.vehicles.filter((v) => v.status !== "Sold").sort((a, b) => b.added.localeCompare(a.added)).slice(0, 4).map((v) => <VehicleCard vehicle={v} money={money} key={v.id} onEdit={() => setEditor({ kind: "vehicle", record: v })} />)}</div>
-        {!hasLiveInventory && <Empty title="Your showroom is empty" text="Add a vehicle to publish it on your website.">{sampleButton}</Empty>}
+        {!hasLiveInventory && <Empty title="Your showroom is empty" text="Add a vehicle to publish it on your website." />}
       </section>
       <div className="bottom-grid">
         <section className="dealer-panel leads-preview"><PanelHeading title="Recent enquiries" subtitle="New connections. New possibilities." href="/admin/leads" /><div className="table-scroll"><table><thead><tr><th>Customer</th><th>Interested in</th><th>Status</th><th /></tr></thead><tbody>{data.leads.slice(0, 5).map((l, i) => <tr key={l.id}><td><div className="customer-cell"><span className={`person-avatar avatar-${i % 4}`}>{initials(l.name)}</span><span><strong>{l.name}</strong><small>{l.source}</small></span></div></td><td>{vehicleName(l.vehicleId)}</td><td><Badge value={l.stage} /></td><td>{l.conversationId ? <Link className="icon-button" aria-label={`Open conversation with ${l.name}`} href={`/messages?c=${l.conversationId}`}><MessagesSquare size={16} /></Link> : <button className="icon-button" aria-label={`Edit ${l.name}`} onClick={() => setEditor({ kind: "lead", record: l })}><ArrowUpRight size={16} /></button>}</td></tr>)}</tbody></table></div>{!data.leads.length && <Empty title="No enquiries yet" text="Enquiries from your website will appear here." />}</section>
@@ -273,7 +268,7 @@ function PortalView({ data, section, initialSearch }: { data: WorkspaceData; sec
           </div>
         ))}
       </div>
-      {!vehicleRows.length && <Empty title={data.vehicles.length ? "No records found" : "Your showroom is empty"} text={data.vehicles.length ? "Try another search or filter." : "Add your first vehicle to publish it on your website."}>{sampleButton}</Empty>}
+      {!vehicleRows.length && <Empty title={data.vehicles.length ? "No records found" : "Your showroom is empty"} text={data.vehicles.length ? "Try another search or filter." : "Add your first vehicle to publish it on your website."} />}
       <div className="pagination">
         <span>{vehicleRows.length} vehicles{query && <> matching &ldquo;{query}&rdquo; <button onClick={() => { setQuery(""); setPage(1); }}>Clear</button></>}</span>
         <div>
