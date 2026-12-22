@@ -92,12 +92,16 @@ export const staffInput = z.object({
   email: email,
   role: z.enum(ROLES),
   password: z.string().min(10, "Passwords need at least 10 characters").max(200),
+  programmes: z.array(z.string().regex(/^[a-f\d]{24}$/i, "Invalid programme ID.")).max(100).default([]),
+  courses: z.array(z.string().regex(/^[a-f\d]{24}$/i, "Invalid course ID.")).max(100).default([]),
 });
 export const staffUpdateInput = z.object({
   role: z.enum(ROLES).optional(),
   active: z.boolean().optional(),
   name: trimmed(2, 100).optional(),
   password: z.string().min(10, "Passwords need at least 10 characters").max(200).optional(),
+  programmes: z.array(z.string().regex(/^[a-f\d]{24}$/i, "Invalid programme ID.")).max(100).optional(),
+  courses: z.array(z.string().regex(/^[a-f\d]{24}$/i, "Invalid course ID.")).max(100).optional(),
 });
 export const passwordChangeInput = z.object({
   current: z.string().min(1).max(200),
@@ -178,7 +182,10 @@ export type Lead = z.infer<typeof leadInput> & { id: string; stage: (typeof LEAD
 export type Appointment = z.infer<typeof appointmentInput> & { id: string; status: (typeof APPOINTMENT_STATUSES)[number]; source: "portal" | "website" };
 export type Sale = z.infer<typeof saleInput> & { id: string; customer: string };
 export type Settings = z.infer<typeof settingsInput>;
-export type StaffMember = { id: string; name: string; email: string; role: Role; active: boolean; lastLoginAt?: string };
+export type StaffMember = {
+  id: string; name: string; email: string; role: Role; active: boolean;
+  programmes: string[]; courses: string[]; lastLoginAt?: string;
+};
 export type ConversationSummary = {
   id: string; subject: string; status: "open" | "closed"; customer: { name: string; email: string; phone: string };
   vehicleId: string; leadId: string; unread: number; lastMessageAt: string; preview: string;

@@ -13,6 +13,10 @@ export const POST = handler(async (request: Request) => {
 export const PATCH = handler(async (request: Request) => {
   const staff = await requireStaff("admin");
   rateLimit(`schedule:${staff.id}`, 10, 60000);
-  const input = z.object({ previewId: objectId, allowPartial: z.boolean().default(false) }).strict().parse(await readJson(request));
-  return commitSchedule(staff.id, input.previewId, input.allowPartial);
+  const input = z.object({
+    previewId: objectId,
+    allowPartial: z.boolean().default(false),
+    lecturerAssignments: z.record(objectId, objectId).default({}),
+  }).strict().parse(await readJson(request));
+  return commitSchedule(staff.id, input.previewId, input.allowPartial, input.lecturerAssignments);
 });

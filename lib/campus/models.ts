@@ -34,6 +34,7 @@ export const Timetable = register("CampusTimetableEnrolledSections", new Schema(
   academicYear: { type: String, required: true }, semester: { type: String, required: true },
   department: ref("CampusDepartment"), course: ref("CampusCourse"), room: ref("CampusRoom"),
   cohort: String, lecturer: String, dayOfWeek: { type: Number, required: true },
+  lecturerId: { type: Schema.Types.ObjectId, ref: "Staff", default: null },
   startTime: { type: String, required: true }, endTime: { type: String, required: true },
   notes: String, status: { type: String, enum: ["draft", "published"], default: "draft", index: true },
   classSize: { type: Number, default: 0 }, requiredEquipment: [String], roomType: String,
@@ -158,3 +159,17 @@ const scheduleBatchSchema = new Schema({
 }, { timestamps: true });
 scheduleBatchSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const ScheduleBatch = register("CampusScheduleBatch", scheduleBatchSchema, "campusschedulebatches");
+const scheduleJobSchema = new Schema({
+  owner: { type: Schema.Types.ObjectId, required: true, index: true },
+  input: { type: Schema.Types.Mixed, required: true },
+  status: { type: String, enum: ["queued", "running", "completed", "failed"], default: "queued", index: true },
+  progress: { type: Number, default: 0 },
+  progressMessage: { type: String, default: "" },
+  estimatedCompletionAt: Date,
+  result: Schema.Types.Mixed,
+  error: String,
+  startedAt: Date,
+  completedAt: Date,
+  expiresAt: { type: Date, required: true, expires: 0 },
+}, { timestamps: true });
+export const ScheduleJob = register("CampusScheduleJob", scheduleJobSchema, "campusschedulejobs");

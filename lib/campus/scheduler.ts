@@ -7,7 +7,7 @@ export const teachingTypes = ["lecture_room", "laboratory", "seminar_room"] as c
 export const scheduleInput = z.object({
   academicYear: text(30), semester: text(30),
   demands: z.array(z.object({
-    course: id, department: id, cohort: text(100), lecturer: text(120),
+    course: id, department: id, cohort: text(100), lecturer: text(120), lecturerId: id.optional(),
     campus: z.enum(["main", "ridgeway"]), classSize: z.number().int().min(1).max(10000),
     weeklySessions: z.number().int().min(1).max(5),
     durationMinutes: z.number().int().min(30).max(240).multipleOf(30),
@@ -38,6 +38,7 @@ export type TeachingRoom = {
 };
 export type Allocation = {
   id?: string; course: string; department: string; room: string; cohort: string; lecturer: string;
+  lecturerId?: string;
   academicYear: string; semester: string; dayOfWeek: number; startTime: string; endTime: string;
   classSize?: number; requiredEquipment?: string[]; roomType?: string;
   studentIds?: readonly string[];
@@ -57,9 +58,16 @@ type ScheduleSearchOptions = {
   candidateLimit?: number;
   roomLimit?: number;
   maxEvaluations?: number;
+  maxDurationMs?: number;
+  firstFit?: boolean;
   repairConflicts?: boolean;
   timetablePriority?: boolean;
   priority?: "room" | "conflict";
+};
+export type ScheduleProgress = {
+  completed: number;
+  total: number;
+  candidateEvaluations: number;
 };
 function compatibleTeachingRoom(room: TeachingRoom, requiredType: string,
   demand: { campus: string; classSize: number; equipment: string[] }, ignoreCapacity = false): boolean {
@@ -119,12 +127,22 @@ export function travelMinutes(a: TeachingRoom, b: TeachingRoom): number | null {
   return Math.ceil(distanceMetres(a.point, b.point) * 1.4 / 72) + 5;
 }
 type ConflictIdentity = Pick<Allocation, "department" | "cohort" | "lecturer" | "studentIds">;
+const studentIdentitySets = new WeakMap<readonly string[], ReadonlySet<string>>();
+function studentIdentitySet(ids: readonly string[]) {
+  let set = studentIdentitySets.get(ids);
+  if (!set) {
+    set = new Set(ids);
+    studentIdentitySets.set(ids, set);
+  }
+  return set;
+}
 function samePeople(a: ConflictIdentity, b: ConflictIdentity): boolean {
   if ((a.department === b.department && normalise(a.cohort) === normalise(b.cohort)) ||
     normalise(a.lecturer) === normalise(b.lecturer)) return true;
   if (!a.studentIds?.length || !b.studentIds?.length) return false;
-  const students = new Set(a.studentIds);
-  return b.studentIds.some((student) => students.has(student));
+  const smaller = a.studentIds.length <= b.studentIds.length ? a.studentIds : b.studentIds;
+  const larger = studentIdentitySet(a.studentIds.length <= b.studentIds.length ? b.studentIds : a.studentIds);
+  return smaller.some((student) => larger.has(student));
 }
 function allocationVariants(
   template: PlannedAllocation,
@@ -134,6 +152,7 @@ function allocationVariants(
   bookings: ReservedSlot[],
   assessmentWindows: AssessmentWindow[],
   planned: PlannedAllocation[],
+  deadline = Number.POSITIVE_INFINITY,
 ): { row: PlannedAllocation; blockers: PlannedAllocation[]; score: number }[] {
   const demand = input.demands.find((item, index) =>
     (item.sourceDemandIndex ?? index) === template.demandIndex &&
@@ -152,11 +171,12 @@ function allocationVariants(
       const end = start + demand.durationMinutes;
       if (start < 780 && end > 720) continue;
       for (const room of eligible) {
+        if (Date.now() >= deadline) return variants.sort((a, b) => a.score - b.score || a.row.room.localeCompare(b.row.room));
         const row: PlannedAllocation = {
           demandIndex: template.demandIndex, sessionNumber: template.sessionNumber,
           sectionNumber: template.sectionNumber, academicYear: input.academicYear, semester: input.semester,
           department: demand.department, course: demand.course, cohort: demand.cohort,
-          lecturer: demand.lecturer, room: room.id, dayOfWeek: day,
+          lecturer: demand.lecturer, lecturerId: demand.lecturerId, room: room.id, dayOfWeek: day,
           startTime: clock(start), endTime: clock(end), classSize: demand.classSize,
           requiredEquipment: demand.equipment, roomType: room.spaceType, studentIds: demand.studentIds,
           startsOn: input.startsOn, endsOn: input.endsOn,
@@ -190,15 +210,17 @@ function repairSchedule(
   assessmentWindows: AssessmentWindow[],
   initial: PlannedAllocation[],
   missed: ScheduleResult["unscheduled"],
+  maxAttempts = 20_000,
+  deadline = Number.POSITIVE_INFINITY,
 ): { allocations: PlannedAllocation[]; unscheduled: ScheduleResult["unscheduled"]; repairs: number } {
   let repairs = 0;
   let attempts = 0;
-  const maxAttempts = 20_000;
   const missing = [...missed];
   function insert(template: PlannedAllocation, planned: PlannedAllocation[], depth: number): PlannedAllocation[] | null {
-    if (attempts++ >= maxAttempts) return null;
+    if (attempts++ >= maxAttempts || Date.now() >= deadline) return null;
     const without = planned.filter((row) => row !== template);
-    for (const variant of allocationVariants(template, input, rooms, fixed, bookings, assessmentWindows, without).slice(0, 24)) {
+    for (const variant of allocationVariants(template, input, rooms, fixed, bookings, assessmentWindows, without, deadline).slice(0, 24)) {
+      if (Date.now() >= deadline) return null;
       if (!variant.blockers.length) return [...without, variant.row];
       if (depth === 0 || variant.blockers.length > 2) continue;
       let repaired = without.filter((row) => !variant.blockers.includes(row));
@@ -225,6 +247,7 @@ function repairSchedule(
     const template: PlannedAllocation = {
       ...item, academicYear: input.academicYear, semester: input.semester,
       department: demand.department, course: demand.course, cohort: demand.cohort, lecturer: demand.lecturer,
+      lecturerId: demand.lecturerId,
       room: "", dayOfWeek: 0, startTime: "", endTime: "", classSize: demand.classSize,
       requiredEquipment: demand.equipment, roomType: demand.roomType, studentIds: demand.studentIds,
       startsOn: input.startsOn, endsOn: input.endsOn,
@@ -289,8 +312,11 @@ export function allocationConflict(candidate: Allocation, existing: Allocation[]
   return null;
 }
 
-export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], existing: Allocation[], bookings: ReservedSlot[], assessmentWindows: AssessmentWindow[] = [],
-  options: ScheduleSearchOptions = {}): ScheduleResult {
+function* generateScheduleSteps(input: PlanningInput, rooms: TeachingRoom[], existing: Allocation[], bookings: ReservedSlot[], assessmentWindows: AssessmentWindow[] = [],
+  options: ScheduleSearchOptions = {}): Generator<ScheduleProgress, ScheduleResult> {
+  const startedAt = Date.now();
+  const deadline = options.maxDurationMs ? startedAt + options.maxDurationMs : Number.POSITIVE_INFINITY;
+  const searchDeadline = Number.isFinite(deadline) ? startedAt + Math.floor(options.maxDurationMs! * 0.8) : deadline;
   const planningBookings = options.timetablePriority ? [] : bookings;
   const eligible = input.demands.map((demand) => {
     const matches = rooms.filter((room) => compatibleTeachingRoom(room, demand.roomType, demand))
@@ -313,16 +339,22 @@ export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], ex
   const maxEvaluations = options.maxEvaluations ?? 500000;
   const candidateLimit = options.candidateLimit ?? 8;
   const beamWidth = options.beamWidth ?? 16;
-  for (const task of tasks) {
+  for (const [taskIndex, task] of tasks.entries()) {
     const demand = input.demands[task.demandIndex];
     const next: State[] = [];
     for (const state of states) {
       const occupied = [...existing, ...state.rows];
       const peopleOccupied = occupied.filter((other) => samePeople(demand, other));
-      const occupiedByRoom = new Map<string, Allocation[]>();
+      const peopleOccupiedByDay = new Map<number, Allocation[]>();
+      for (const other of peopleOccupied) {
+        if (!peopleOccupiedByDay.has(other.dayOfWeek)) peopleOccupiedByDay.set(other.dayOfWeek, []);
+        peopleOccupiedByDay.get(other.dayOfWeek)!.push(other);
+      }
+      const occupiedByRoomAndDay = new Map<string, Allocation[]>();
       for (const other of occupied) {
-        if (!occupiedByRoom.has(other.room)) occupiedByRoom.set(other.room, []);
-        occupiedByRoom.get(other.room)!.push(other);
+        const key = `${other.room}:${other.dayOfWeek}`;
+        if (!occupiedByRoomAndDay.has(key)) occupiedByRoomAndDay.set(key, []);
+        occupiedByRoomAndDay.get(key)!.push(other);
       }
       const candidates: { row: PlannedAllocation; score: number }[] = [];
       let lastReason = "No available slot satisfies the room, people, travel and booking constraints.";
@@ -334,18 +366,22 @@ export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], ex
           const end = start + demand.durationMinutes;
           if (start < 780 && end > 720) continue;
           for (const room of eligible[task.demandIndex]) {
-            if (evaluations >= maxEvaluations) { searchLimited = true; break; }
+            if (evaluations >= maxEvaluations || Date.now() >= searchDeadline) { searchLimited = true; break; }
             evaluations++;
             const row: PlannedAllocation = {
               ...task, demandIndex: demand.sourceDemandIndex ?? task.demandIndex, sectionNumber: demand.sectionNumber,
               academicYear: input.academicYear, semester: input.semester,
               department: demand.department, course: demand.course, cohort: demand.cohort, lecturer: demand.lecturer,
+              lecturerId: demand.lecturerId,
               room: room.id, dayOfWeek: day, startTime: clock(start), endTime: clock(end),
               classSize: demand.classSize, requiredEquipment: demand.equipment, roomType: room.spaceType,
               studentIds: demand.studentIds,
               startsOn: input.startsOn, endsOn: input.endsOn,
             };
-            const relevant = [...new Set([...peopleOccupied, ...(occupiedByRoom.get(room.id) ?? [])])];
+            const relevant = [...new Set([
+              ...(peopleOccupiedByDay.get(day) ?? []),
+              ...(occupiedByRoomAndDay.get(`${room.id}:${day}`) ?? []),
+            ])];
             const conflict = allocationConflict(row, relevant, rooms, planningBookings, assessmentWindows);
             if (conflict) { lastReason = conflict; continue; }
             const neighbours = occupied.filter((other) => other.dayOfWeek === day && samePeople(row, other));
@@ -356,9 +392,12 @@ export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], ex
             const dailyLoad = neighbours.reduce((sum, other) => sum + minutes(other.endTime) - minutes(other.startTime), 0);
             const score = travelCost * 3 + dailyLoad / 30 + (room.capacity - demand.classSize) / Math.max(1, room.capacity) * 10 + start / 600 + day / 10;
             candidates.push({ row, score });
+            if (options.firstFit) break;
           }
+          if (options.firstFit && candidates.length) break;
           if (searchLimited) break;
         }
+        if (options.firstFit && candidates.length) break;
         if (searchLimited) break;
       }
       candidates.sort((a, b) => a.score - b.score || a.row.room.localeCompare(b.row.room));
@@ -368,10 +407,11 @@ export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], ex
         : searchLimited ? "Bounded search exhausted. Reduce this batch or revise requirements; this is not proof of infeasibility." : lastReason }] });
     }
     states = next.sort((a, b) => a.missed.length - b.missed.length || a.score - b.score).slice(0, beamWidth);
+    yield { completed: taskIndex + 1, total: tasks.length, candidateEvaluations: evaluations };
   }
   const best = states[0];
-  const repaired = options.repairConflicts && best.missed.length
-    ? repairSchedule(input, rooms, existing, planningBookings, assessmentWindows, best.rows, best.missed)
+  const repaired = options.repairConflicts && best.missed.length && Date.now() < deadline
+    ? repairSchedule(input, rooms, existing, planningBookings, assessmentWindows, best.rows, best.missed, 5000, deadline)
     : { allocations: best.rows, unscheduled: best.missed, repairs: 0 };
   const allocations = repaired.allocations.sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime) || a.room.localeCompare(b.room));
   let walking = 0;
@@ -408,4 +448,24 @@ export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], ex
     metrics: { requested: tasks.length, scheduled: allocations.length, estimatedWalkingMinutes: walking,
       roomUtilisationPercent: capacity ? Math.round(allocations.reduce((sum, row) => sum + row.classSize, 0) / capacity * 100) : 0, searchLimited, candidateEvaluations: evaluations },
   };
+}
+
+export function generateSchedule(input: PlanningInput, rooms: TeachingRoom[], existing: Allocation[], bookings: ReservedSlot[], assessmentWindows: AssessmentWindow[] = [],
+  options: ScheduleSearchOptions = {}): ScheduleResult {
+  const steps = generateScheduleSteps(input, rooms, existing, bookings, assessmentWindows, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+export async function generateScheduleAsync(input: PlanningInput, rooms: TeachingRoom[], existing: Allocation[], bookings: ReservedSlot[], assessmentWindows: AssessmentWindow[] = [],
+  options: ScheduleSearchOptions = {}, onProgress?: (progress: ScheduleProgress) => void | Promise<void>): Promise<ScheduleResult> {
+  const steps = generateScheduleSteps(input, rooms, existing, bookings, assessmentWindows, options);
+  let step = steps.next();
+  while (!step.done) {
+    await onProgress?.(step.value);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    step = steps.next();
+  }
+  return step.value;
 }

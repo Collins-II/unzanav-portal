@@ -22,8 +22,10 @@ const LocationPicker = dynamic(() => import("@/components/campus/location-picker
 
 type Row = { _id: string; [key: string]: unknown };
 type Section = CampusSection;
-type Data = Record<Exclude<Section, "overview">, Row[]> & { staff: { name: string; role: string }; integrationConfigured: boolean };
-type Field = { key: string; label: string; type?: string; options?: string[]; source?: "departments" | "programmes" | "courses" | "rooms"; required?: boolean; min?: number; max?: number };
+type Data = Record<Exclude<Section, "overview">, Row[]> & {
+  staff: { name: string; role: string }; lecturers: Row[]; integrationConfigured: boolean;
+};
+type Field = { key: string; label: string; type?: string; options?: string[]; source?: "departments" | "programmes" | "courses" | "rooms" | "lecturers"; required?: boolean; min?: number; max?: number };
 
 const tabs = [
   ["overview", "Overview", LayoutDashboard], ["rooms", "Rooms & locations", Building2],
@@ -48,7 +50,7 @@ const fields: Partial<Record<Section, Field[]>> = {
   timetable: [
     { key: "academicYear", label: "Academic year" }, { key: "semester", label: "Semester" },
     { key: "department", label: "School", source: "departments" }, { key: "course", label: "Course", source: "courses" },
-    { key: "room", label: "Room", source: "rooms" }, { key: "cohort", label: "Cohort" }, { key: "lecturer", label: "Lecturer" },
+    { key: "room", label: "Room", source: "rooms" }, { key: "cohort", label: "Cohort" }, { key: "lecturerId", label: "Lecturer", source: "lecturers" },
     { key: "dayOfWeek", label: "Day", options: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] },
     { key: "startTime", label: "Start time (Lusaka)", type: "time" }, { key: "endTime", label: "End time (Lusaka)", type: "time" },
     { key: "notes", label: "Notes", type: "textarea", required: false }, { key: "status", label: "Visibility", options: ["draft", "published"] },
@@ -290,7 +292,8 @@ export function CampusDashboard({ initialSection = "overview", initialStatus, re
     { label: "Published classes", value: data?.timetable.filter((row) => row.status === "published").length ?? 0, icon: BookOpen, target: "timetable" },
   ] as const;
   function changeField(field: Field, value: unknown) {
-    setEditor((current) => current ? { ...current, [field.key]: value, ...(section === "timetable" && field.key === "department" ? { course: "" } : {}),
+    setEditor((current) => current ? { ...current, [field.key]: value, ...(section === "timetable" && field.key === "department" ? { course: "", lecturerId: "" } : {}),
+      ...(section === "timetable" && field.key === "course" ? { lecturerId: "" } : {}),
       ...(section === "programmes" && field.key === "department" ? { courses: [] } : {}),
       ...(section === "students" && field.key === "program" ? { mainCourse: "", electiveCourses: [] } : {}),
       ...(section === "students" && field.key === "mainCourse" ? {
@@ -319,6 +322,8 @@ export function CampusDashboard({ initialSection = "overview", initialStatus, re
       const department = row.department;
       return (department && typeof department === "object" ? (department as Row)._id : department) === editor?.department;
     });
+    if (field.source === "lecturers") return records.filter((row) =>
+      Array.isArray(row.courses) && row.courses.map(String).includes(String(editor?.course)));
     return records;
   }
 
@@ -478,10 +483,12 @@ export function CampusDashboard({ initialSection = "overview", initialStatus, re
         courses={data.courses.map((row) => ({ _id: row._id, code: String(row.code), title: String(row.title), department: typeof row.department === "object" && row.department ? String((row.department as Row)._id) : String(row.department) }))}
         departments={data.departments.map((row) => ({ _id: row._id, code: String(row.code), name: String(row.name) }))}
         rooms={data.rooms.map((row) => ({ _id: row._id, code: String(row.code), name: String(row.name) }))}
+        lecturers={data.lecturers.map((row) => ({ _id: row._id, name: String(row.name), courses: Array.isArray(row.courses) ? row.courses.map(String) : [] }))}
         onClose={() => setScheduling(false)} onSaved={(message) => { setScheduling(false); setNotice(message); setError(""); void load(); }} />}
       {schoolScheduling && data && <SchoolScheduleDialog
         courses={data.courses.map((row) => ({ _id: row._id, code: String(row.code), title: String(row.title) }))}
         rooms={data.rooms.map((row) => ({ _id: row._id, code: String(row.code), name: String(row.name) }))}
+        lecturers={data.lecturers.map((row) => ({ _id: row._id, name: String(row.name), courses: Array.isArray(row.courses) ? row.courses.map(String) : [] }))}
         onClose={() => setSchoolScheduling(false)} onSaved={(message) => { setSchoolScheduling(false); setNotice(message); setError(""); void load(); }} />}
 
     </div>

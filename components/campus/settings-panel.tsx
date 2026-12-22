@@ -2,12 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { KeyRound, Loader2, Pencil, UserPlus, X } from "lucide-react";
+import { BookOpen, KeyRound, Loader2, Pencil, UserPlus, X } from "lucide-react";
 import { ROLES, type AuditEntry, type Role, type StaffMember } from "@/lib/domain";
 import { api, errorMessage } from "@/lib/client/api";
 import { usePreferences } from "@/lib/client/preferences";
 
 type Notice = { tone: "ok" | "error"; text: string } | null;
+type Catalogue = {
+  programmes: { _id: string; code: string; name: string; courses: { _id: string; code: string; title: string }[] }[];
+  courses: { _id: string; code: string; title: string }[];
+};
 
 function NoticeLine({ notice }: { notice: Notice }) {
   if (!notice) return null;
@@ -44,6 +48,13 @@ function TeamPanel({ meId }: { meId: string }) {
   const [search, setSearch] = useState("");
   const [role, setRole] = useState("all");
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [newRole, setNewRole] = useState<Role>("staff");
+  const [newProgrammes, setNewProgrammes] = useState<string[]>([]);
+  const [newCourses, setNewCourses] = useState<string[]>([]);
+  const [assigning, setAssigning] = useState<string | null>(null);
+  const [assignedProgrammes, setAssignedProgrammes] = useState<string[]>([]);
+  const [assignedCourses, setAssignedCourses] = useState<string[]>([]);
   const visibleStaff = staff?.filter((member) => (role === "all" || member.role === role) && `${member.name} ${member.email}`.toLowerCase().includes(search.trim().toLowerCase())) ?? [];
 
   const load = useCallback(async () => {
@@ -53,8 +64,13 @@ function TeamPanel({ meId }: { meId: string }) {
 
   useEffect(() => {
     let active = true;
-    api<StaffMember[]>("/api/staff")
-      .then((result) => { if (active) setStaff(result); })
+    Promise.all([
+      api<StaffMember[]>("/api/staff"),
+      api<Catalogue>("/api/campus?view=lecturer-catalogue"),
+    ])
+      .then(([result, campusCatalogue]) => {
+        if (active) { setStaff(result); setCatalogue(campusCatalogue); }
+      })
       .catch((error: unknown) => { if (active) setNotice({ tone: "error", text: errorMessage(error) }); });
     return () => { active = false; };
   }, []);
@@ -82,9 +98,14 @@ function TeamPanel({ meId }: { meId: string }) {
     setBusy(true);
     setNotice(null);
     try {
-      await api("/api/staff", { body: { name: form.get("name"), email: form.get("email"), role: form.get("role"), password: form.get("password") } });
+      await api("/api/staff", { body: {
+        name: form.get("name"), email: form.get("email"), role: newRole, password: form.get("password"),
+        programmes: newRole === "lecturer" ? newProgrammes : [],
+        courses: newRole === "lecturer" ? newCourses : [],
+      } });
       formElement.reset();
       setAdding(false);
+      setNewRole("staff"); setNewProgrammes([]); setNewCourses([]);
       await load();
       setNotice({ tone: "ok", text: "Account added. Share the temporary password securely and ask the user to change it after signing in." });
     } catch (error) {
@@ -104,8 +125,13 @@ function TeamPanel({ meId }: { meId: string }) {
         <fieldset disabled={busy} className="record-fields">
           <FormField label="Full name" name="name" minLength={2} autoComplete="name" />
           <FormField label="University email" name="email" type="email" autoComplete="email" />
-          <label className="form-field"><span>Account type</span><select name="role" defaultValue="staff" required>{ROLES.map((role) => <option key={role} value={role}>{role === "admin" ? "Administrator" : role === "lecturer" ? "Lecturer" : "Campus staff"}</option>)}</select></label>
+          <label className="form-field"><span>Account type</span><select name="role" value={newRole} required onChange={(event) => {
+            setNewRole(event.target.value as Role);
+            setNewProgrammes([]); setNewCourses([]);
+          }}>{ROLES.map((role) => <option key={role} value={role}>{role === "admin" ? "Administrator" : role === "lecturer" ? "Lecturer" : "Campus staff"}</option>)}</select></label>
           <FormField label="Temporary password (10+ characters)" name="password" type="password" minLength={10} autoComplete="new-password" />
+          {newRole === "lecturer" && <TeachingAssignmentFields catalogue={catalogue} programmes={newProgrammes} courses={newCourses}
+            onProgrammesChange={setNewProgrammes} onCoursesChange={setNewCourses} />}
         </fieldset>
         <div className="dialog-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => setAdding(false)}>{t("action.cancel")}</button><button className="primary-button" disabled={busy}><UserPlus size={15} />{busy ? "Saving..." : "Add account"}</button></div>
       </form>}
@@ -115,13 +141,19 @@ function TeamPanel({ meId }: { meId: string }) {
         <tbody>{visibleStaff.map((member) => (
           <tr key={member.id}>
             <td><div className="stacked-cell"><strong>{member.name}{member.id === meId && " (you)"}</strong><small>{member.email}</small></div></td>
-            <td><select className="stage-select" aria-label={`Role for ${member.name}`} value={member.role} disabled={busy || member.id === meId} onChange={(event) => void change(member.id, { role: event.target.value as StaffMember["role"] }, "Account role updated.")}>
+            <td><select className="stage-select" aria-label={`Role for ${member.name}`} value={member.role} disabled={busy || member.id === meId} onChange={(event) => {
+              const role = event.target.value as StaffMember["role"];
+              if (role === "lecturer") {
+                setAssigning(member.id); setAssignedProgrammes(member.programmes); setAssignedCourses(member.courses);
+              } else void change(member.id, { role }, "Account role updated.");
+            }}>
               {ROLES.map((role) => <option key={role} value={role}>{role === "admin" ? "Administrator" : role === "lecturer" ? "Lecturer" : "Campus staff"}</option>)}
             </select></td>
             <td><span className={`status-badge ${member.active ? "green" : "gray"}`}><i />{member.active ? "Active" : "Deactivated"}</span></td>
             <td>{member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : "Never"}</td>
             <td><div className="table-actions">
               <button className="icon-button" disabled={busy} aria-label={`Edit name for ${member.name}`} title="Edit name" onClick={() => { setRenaming(member.id); setResetting(null); }}><Pencil size={15} /></button>
+              {member.role === "lecturer" && <button className="icon-button" disabled={busy} aria-label={`Edit teaching assignments for ${member.name}`} title="Edit programme and course assignments" onClick={() => { setAssigning(member.id); setAssignedProgrammes(member.programmes); setAssignedCourses(member.courses); }}><BookOpen size={15} /></button>}
               {member.id !== meId && <button className="small-button" disabled={busy} onClick={() => { if (window.confirm(`${member.active ? "Deactivate" : "Reactivate"} access for ${member.name}?`)) void change(member.id, { active: !member.active }, member.active ? "Account access removed." : "Account access restored."); }}>{member.active ? "Deactivate" : "Reactivate"}</button>}
               {member.id !== meId && <button className="icon-button" disabled={busy} aria-label={`Reset password for ${member.name}`} title="Reset password" onClick={() => { setResetting(member.id); setRenaming(null); }}><KeyRound size={15} /></button>}
             </div></td>
@@ -137,6 +169,16 @@ function TeamPanel({ meId }: { meId: string }) {
       }}><fieldset disabled={busy} className="record-fields"><label className="form-field"><span>Full name</span><input key={renaming} name="name" required minLength={2} maxLength={100} defaultValue={staff?.find((member) => member.id === renaming)?.name} /></label></fieldset>
         <div className="dialog-actions"><button type="button" disabled={busy} className="secondary-button" onClick={() => setRenaming(null)}>Cancel</button><button disabled={busy} className="primary-button">{busy ? "Saving..." : "Save name"}</button></div>
       </form>}
+      {assigning && <form className="inline-form" onSubmit={async (event) => {
+        event.preventDefault();
+        if (await change(assigning, {
+          role: "lecturer", programmes: assignedProgrammes, courses: assignedCourses,
+        }, "Lecturer programme and course assignments updated.")) setAssigning(null);
+      }}>
+        <TeachingAssignmentFields catalogue={catalogue} programmes={assignedProgrammes} courses={assignedCourses}
+          onProgrammesChange={setAssignedProgrammes} onCoursesChange={setAssignedCourses} />
+        <div className="dialog-actions"><button type="button" disabled={busy} className="secondary-button" onClick={() => setAssigning(null)}>Cancel</button><button disabled={busy || !assignedProgrammes.length || !assignedCourses.length} className="primary-button">{busy ? "Saving..." : "Save lecturer assignments"}</button></div>
+      </form>}
       {resetting && <form className="inline-form" onSubmit={async (event) => {
         event.preventDefault();
         const password = String(new FormData(event.currentTarget).get("password") ?? "");
@@ -147,6 +189,36 @@ function TeamPanel({ meId }: { meId: string }) {
       </form>}
     </section>
   );
+}
+
+function TeachingAssignmentFields({ catalogue, programmes, courses, onProgrammesChange, onCoursesChange }: {
+  catalogue: Catalogue | null; programmes: string[]; courses: string[];
+  onProgrammesChange: (ids: string[]) => void; onCoursesChange: (ids: string[]) => void;
+}) {
+  const selectedProgrammes = new Set(programmes);
+  const availableCourses = catalogue?.programmes.filter((programme) => selectedProgrammes.has(programme._id))
+    .flatMap((programme) => programme.courses ?? []) ?? [];
+  const uniqueCourses = [...new Map(availableCourses.map((course) => [course._id, course])).values()];
+  function toggle(selected: string[], id: string) {
+    return selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id];
+  }
+  return <div className="full-width campus-teaching-assignments">
+    <span className="form-field-label">Teaching programmes</span>
+    <div className="course-selection-list">{catalogue?.programmes.map((programme) => <label key={programme._id} className={`course-selection-option ${selectedProgrammes.has(programme._id) ? "selected" : ""}`}>
+      <input type="checkbox" checked={selectedProgrammes.has(programme._id)} onChange={() => {
+        const next = toggle(programmes, programme._id);
+        const allowed = new Set(catalogue.programmes.filter((row) => next.includes(row._id)).flatMap((row) => row.courses.map((course) => course._id)));
+        onProgrammesChange(next); onCoursesChange(courses.filter((course) => allowed.has(course)));
+      }} />
+      <span><strong>{programme.code}</strong><small>{programme.name}</small></span>
+    </label>)}</div>
+    <span className="form-field-label">Teaching courses</span>
+    <div className="course-selection-list">{uniqueCourses.map((course) => <label key={course._id} className={`course-selection-option ${courses.includes(course._id) ? "selected" : ""}`}>
+      <input type="checkbox" checked={courses.includes(course._id)} onChange={() => onCoursesChange(toggle(courses, course._id))} />
+      <span><strong>{course.code}</strong><small>{course.title}</small></span>
+    </label>)}</div>
+    {!uniqueCourses.length && <p className="course-selection-empty">Choose one or more teaching programmes first.</p>}
+  </div>;
 }
 
 function FormField({ label, name, type = "text", minLength, autoComplete }: { label: string; name: string; type?: string; minLength?: number; autoComplete?: string }) {

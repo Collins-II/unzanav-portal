@@ -10,6 +10,7 @@ import { scheduleSnapshot } from "@/lib/campus/schedule-service";
 import { allocationConflict, occursOnDate } from "@/lib/campus/scheduler";
 import { Assessment } from "@/lib/campus/assessment-models";
 import { unassignedLecturerPrefix } from "@/lib/campus/school-scheduler";
+import { requireEligibleLecturer } from "@/lib/campus/lecturer-service";
 
 const models = { rooms: Room, departments: Department, courses: Course, programmes: Programme, timetable: Timetable, announcements: Announcement, students: Student };
 type Context = { params: Promise<{ resource: string }> };
@@ -150,6 +151,11 @@ async function save(request: Request, context: Context, update: boolean) {
       }
       if (!studentIds?.length && snapshot.allocations.some((row) => row.studentIds?.length)) {
         throw new HttpError(409, "Cannot save a rosterless allocation alongside enrolled sections.");
+      }
+      if (data.lecturerId) {
+        const lecturer = await requireEligibleLecturer(String(data.lecturerId), String(data.course), session);
+        data.lecturer = lecturer.name;
+        input.lecturer = lecturer.name;
       }
       const allocation = { ...input, id, studentIds, startsOn: previous?.startsOn, endsOn: previous?.endsOn };
       const suitability = allocationConflict(allocation, [], snapshot.rooms);

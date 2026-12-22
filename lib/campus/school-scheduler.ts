@@ -1,4 +1,4 @@
-import { expandEnrollmentDemands, generateSchedule, teachingTypes, type Allocation, type AssessmentWindow, type PlanningInput, type ReservedSlot, type ScheduleInput, type ScheduleResult, type TeachingRoom } from "./scheduler.ts";
+import { expandEnrollmentDemands, generateSchedule, generateScheduleAsync, teachingTypes, type Allocation, type AssessmentWindow, type PlanningInput, type ReservedSlot, type ScheduleInput, type ScheduleProgress, type ScheduleResult, type TeachingRoom } from "./scheduler.ts";
 
 export const unassignedLecturerPrefix = "Unassigned lecturer:";
 
@@ -17,15 +17,12 @@ export function inheritedSectionPolicy(existing: Allocation[], academicYear: str
   };
 }
 
-export function planSchoolSchedule(
+function prepareSchoolPlan(
   input: Omit<ScheduleInput, "demands"> & { demands: ScheduleInput["demands"]; startsOn: string; endsOn: string },
   rooms: TeachingRoom[],
-  existing: Allocation[],
-  bookings: ReservedSlot[],
-  assessmentWindows: AssessmentWindow[],
   roster: ReadonlyMap<string, readonly string[]>,
   assigned: Map<string, Set<string>>,
-): { result: ScheduleResult } | { error: string } {
+): { input: PlanningInput } | { error: string } {
   const expandedDemands: PlanningInput["demands"] = [];
   const plannedStudents = new Map([...assigned].map(([course, students]) => [course, new Set(students)]));
   for (const [index, demand] of input.demands.entries()) {
@@ -46,21 +43,74 @@ export function planSchoolSchedule(
     } while (remaining > 0);
   }
   if (!expandedDemands.length) return { error: "All students in these requirements are already assigned to sections." };
-  const planningInput = {
+  return { input: {
     academicYear: input.academicYear, semester: input.semester,
     startsOn: input.startsOn, endsOn: input.endsOn, demands: expandedDemands,
-  };
-  const searchOptions = {
-    beamWidth: 8, candidateLimit: 4, maxEvaluations: 1_000_000,
-    repairConflicts: true, timetablePriority: true,
-  };
-  const roomFirst = generateSchedule(planningInput, rooms, existing, bookings, assessmentWindows, {
-    ...searchOptions, priority: "room",
+  } };
+}
+
+const schoolSearchOptions = {
+  beamWidth: 1, candidateLimit: 1, roomLimit: 12, maxEvaluations: 5_000_000,
+  maxDurationMs: 120_000, firstFit: true, repairConflicts: true, timetablePriority: true,
+} as const;
+
+export type SchoolScheduleProgress = ScheduleProgress & { pass: 1 | 2 };
+
+export function planPreparedSchoolSchedule(
+  input: PlanningInput,
+  rooms: TeachingRoom[],
+  existing: Allocation[],
+  bookings: ReservedSlot[],
+  assessmentWindows: AssessmentWindow[],
+): ScheduleResult {
+  const roomFirst = generateSchedule(input, rooms, existing, bookings, assessmentWindows, {
+    ...schoolSearchOptions, priority: "room",
   });
   const conflictFirst = roomFirst.unscheduled.length
-    ? generateSchedule(planningInput, rooms, existing, bookings, assessmentWindows, {
-      ...searchOptions, priority: "conflict",
+    ? generateSchedule(input, rooms, existing, bookings, assessmentWindows, {
+      ...schoolSearchOptions, priority: "conflict",
     })
+    : roomFirst;
+  const result = conflictFirst.unscheduled.length < roomFirst.unscheduled.length ? conflictFirst : roomFirst;
+  if (result !== roomFirst) {
+    result.warnings.push("The conflict-first planning strategy found more conflict-free slots than the room-first strategy.");
+  }
+  return result;
+}
+
+export function planSchoolSchedule(
+  input: Omit<ScheduleInput, "demands"> & { demands: ScheduleInput["demands"]; startsOn: string; endsOn: string },
+  rooms: TeachingRoom[],
+  existing: Allocation[],
+  bookings: ReservedSlot[],
+  assessmentWindows: AssessmentWindow[],
+  roster: ReadonlyMap<string, readonly string[]>,
+  assigned: Map<string, Set<string>>,
+): { result: ScheduleResult } | { error: string } {
+  const prepared = prepareSchoolPlan(input, rooms, roster, assigned);
+  if ("error" in prepared) return prepared;
+  return { result: planPreparedSchoolSchedule(prepared.input, rooms, existing, bookings, assessmentWindows) };
+}
+
+export async function planSchoolScheduleAsync(
+  input: Omit<ScheduleInput, "demands"> & { demands: ScheduleInput["demands"]; startsOn: string; endsOn: string },
+  rooms: TeachingRoom[],
+  existing: Allocation[],
+  bookings: ReservedSlot[],
+  assessmentWindows: AssessmentWindow[],
+  roster: ReadonlyMap<string, readonly string[]>,
+  assigned: Map<string, Set<string>>,
+  onProgress?: (progress: SchoolScheduleProgress) => void | Promise<void>,
+): Promise<{ result: ScheduleResult } | { error: string }> {
+  const prepared = prepareSchoolPlan(input, rooms, roster, assigned);
+  if ("error" in prepared) return prepared;
+  const roomFirst = await generateScheduleAsync(prepared.input, rooms, existing, bookings, assessmentWindows, {
+    ...schoolSearchOptions, priority: "room",
+  }, async (progress) => onProgress?.({ ...progress, pass: 1 }));
+  const conflictFirst = roomFirst.unscheduled.length
+    ? await generateScheduleAsync(prepared.input, rooms, existing, bookings, assessmentWindows, {
+      ...schoolSearchOptions, priority: "conflict",
+    }, async (progress) => onProgress?.({ ...progress, pass: 2 }))
     : roomFirst;
   const result = conflictFirst.unscheduled.length < roomFirst.unscheduled.length ? conflictFirst : roomFirst;
   if (result !== roomFirst) {

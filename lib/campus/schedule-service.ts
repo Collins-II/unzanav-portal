@@ -1,15 +1,18 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ClientSession } from "mongoose";
-import { AcademicTerm, Booking, Course, Department, Enrollment, Room, ScheduleBatch, Student, Timetable } from "./models";
-import { generateSchedule, expandEnrollmentDemands, allocationConflict, type Allocation, type AssessmentWindow, type ScheduleInput, type ScheduleResult, type TeachingRoom } from "./scheduler";
+import { AcademicTerm, Booking, Course, Department, Enrollment, Room, ScheduleBatch, ScheduleJob, Student, Timetable } from "./models";
+import { generateSchedule, expandEnrollmentDemands, allocationConflict, minutes, teachingTypes, type Allocation, type AssessmentWindow, type ScheduleInput, type ScheduleResult, type TeachingRoom } from "./scheduler";
 import { lusakaTime } from "./policy";
 import { roomTransaction } from "./service";
 import { HttpError } from "@/lib/server/http";
 import { Assessment } from "./assessment-models";
-import { inheritedSectionPolicy, planSchoolSchedule, unassignedLecturerPrefix } from "./school-scheduler";
+import { inheritedSectionPolicy, planPreparedSchoolSchedule, planSchoolScheduleAsync, unassignedLecturerPrefix, type SchoolScheduleProgress } from "./school-scheduler";
 import type { z } from "zod";
 import type { schoolScheduleInput } from "./school-scheduler-policy";
+import { requireEligibleLecturer } from "./lecturer-service";
+import { connectToDatabase } from "@/lib/database";
+import { campusFor } from "./geography";
 
 export async function scheduleSnapshot(session?: ClientSession) {
   const roomRows = await Room.find().sort({ _id: 1 }).session(session ?? null).lean();
@@ -33,7 +36,8 @@ export async function scheduleSnapshot(session?: ClientSession) {
   }));
   const allocations: Allocation[] = timetableRows.map((row) => ({
     id: String(row._id), academicYear: row.academicYear, semester: row.semester, department: String(row.department), course: String(row.course),
-    room: String(row.room), cohort: row.cohort ?? "", lecturer: row.lecturer ?? "", dayOfWeek: row.dayOfWeek,
+    room: String(row.room), cohort: row.cohort ?? "", lecturer: row.lecturer ?? "",
+    lecturerId: row.lecturerId ? String(row.lecturerId) : undefined, dayOfWeek: row.dayOfWeek,
     startTime: row.startTime, endTime: row.endTime, classSize: row.classSize, requiredEquipment: row.requiredEquipment, roomType: row.roomType ?? undefined,
     studentIds: row.studentIds?.map(String),
     startsOn: row.startsOn ?? undefined, endsOn: row.endsOn ?? undefined,
@@ -76,9 +80,13 @@ export async function scheduleSnapshot(session?: ClientSession) {
   })).digest("hex");
   return { rooms, allocations, assessmentWindows, assessmentAudiences, bookings, courses: courseRows, departments: departmentRows, enrollments: enrollmentRows, enrolledStudents, terms: termRows, fingerprint };
 }
-export async function previewSchoolSchedule(owner: string, input: z.infer<typeof schoolScheduleInput>) {
-  return roomTransaction([], async (session) => {
-    const snapshot = await scheduleSnapshot(session);
+type ScheduleJobProgress = { progress: number; message: string };
+
+export async function previewSchoolSchedule(owner: string, input: z.infer<typeof schoolScheduleInput>,
+  reportProgress?: (progress: ScheduleJobProgress) => void | Promise<void>) {
+  const snapshot = await roomTransaction([], (session) => scheduleSnapshot(session));
+  const buildPreview = async () => {
+    await reportProgress?.({ progress: 8, message: "Campus data loaded. Building course sections..." });
     const term = snapshot.terms.find((row) => row.academicYear === input.academicYear && row.semester === input.semester);
     if (!term) throw new HttpError(422, "Create the academic term and its teaching dates before planning.");
     if (snapshot.allocations.some((row) => !row.id?.startsWith("assessment:") && !row.studentIds?.length)) {
@@ -120,19 +128,98 @@ export async function previewSchoolSchedule(owner: string, input: z.infer<typeof
         equipment: [], useEnrollments: true, maxSections: 40 });
     }
     demands.sort((a, b) => a.cohort.localeCompare(b.cohort));
-    const planned = planSchoolSchedule({ academicYear: input.academicYear, semester: input.semester, demands,
-      startsOn: term.startsOn, endsOn: term.endsOn }, snapshot.rooms, snapshot.allocations, snapshot.bookings, snapshot.assessmentWindows, roster, assigned);
+    await reportProgress?.({ progress: 12, message: `Prepared ${demands.length} enrolled course${demands.length === 1 ? "" : "s"}.` });
+    const planned = await planSchoolScheduleAsync({ academicYear: input.academicYear, semester: input.semester, demands,
+      startsOn: term.startsOn, endsOn: term.endsOn }, snapshot.rooms, snapshot.allocations, snapshot.bookings, snapshot.assessmentWindows, roster, assigned,
+      async (progress: SchoolScheduleProgress) => {
+      const start = progress.pass === 1 ? 12 : 76;
+      const span = progress.pass === 1 ? 64 : 20;
+      await reportProgress?.({
+        progress: start + Math.round(progress.completed / Math.max(1, progress.total) * span),
+        message: `Planning pass ${progress.pass}: ${progress.completed} of ${progress.total} sessions checked.`,
+      });
+    });
     if ("error" in planned) throw new HttpError(422, planned.error);
     if (!planned.result.metrics.requested) throw new HttpError(422, "All enrolled students are already assigned to sections.");
     planned.result.warnings.unshift("Session lengths, frequency, room type and section size are assumptions. Lecturers are unassigned. Verify every draft before publication.");
     const expiresAt = new Date(Date.now() + 15 * 60000);
-    const [batch] = await ScheduleBatch.create([{ owner, fingerprint: snapshot.fingerprint, result: planned.result, expiresAt }], { session });
+    const [batch] = await ScheduleBatch.create([{ owner, fingerprint: snapshot.fingerprint, result: planned.result, expiresAt }]);
     return { previewId: String(batch._id), expiresAt, demands: demands.map(({ course, cohort }) => ({ course, cohort })),
       ...planned.result, allocations: planned.result.allocations.map((row) => ({ ...row, studentIds: undefined })) };
-  });
+  };
+  return buildPreview();
 }
+
+export async function startSchoolScheduleJob(owner: string, input: z.infer<typeof schoolScheduleInput>) {
+  await connectToDatabase();
+  const job = await ScheduleJob.create({
+    owner, input, expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  });
+  return { jobId: String(job._id) };
+}
+
+export async function runSchoolScheduleJob(owner: string, jobId: string) {
+  await connectToDatabase();
+  const job = await ScheduleJob.findOneAndUpdate(
+    { _id: jobId, owner, status: "queued" },
+    { $set: { status: "running", progress: 1, progressMessage: "Loading campus data...", estimatedCompletionAt: null, startedAt: new Date() } },
+    { new: true },
+  );
+  if (!job) return;
+  try {
+    const startedAt = Date.now();
+    let lastPersistedProgress = -1;
+    let lastPersistedAt = 0;
+    const reportProgress = async ({ progress, message }: ScheduleJobProgress) => {
+      const now = Date.now();
+      const bounded = Math.max(0, Math.min(99, Math.round(progress)));
+      if (bounded === lastPersistedProgress || (now - lastPersistedAt < 500 && bounded < 99)) return;
+      const elapsed = now - startedAt;
+      await ScheduleJob.updateOne({ _id: jobId, owner, status: "running" }, {
+        $set: {
+          progress: bounded,
+          progressMessage: message,
+          estimatedCompletionAt: bounded >= 5 && bounded < 100
+            ? new Date(now + elapsed * (100 - bounded) / bounded)
+            : null,
+        },
+      });
+      lastPersistedProgress = bounded;
+      lastPersistedAt = now;
+    };
+    const result = await previewSchoolSchedule(owner, job.input, reportProgress);
+    await ScheduleJob.updateOne({ _id: jobId, owner }, {
+      $set: { status: "completed", progress: 100, progressMessage: "Timetable preview ready.", estimatedCompletionAt: null, result, completedAt: new Date() },
+    });
+  } catch (cause) {
+    const message = cause instanceof HttpError ? cause.message : "The timetable planner failed unexpectedly. Please retry.";
+    console.error("[schedule] school-wide preview failed", cause);
+    await ScheduleJob.updateOne({ _id: jobId, owner }, {
+      $set: { status: "failed", progress: 100, progressMessage: message, estimatedCompletionAt: null, error: message, completedAt: new Date() },
+    });
+  }
+}
+
+export async function getSchoolScheduleJob(owner: string, jobId: string) {
+  await connectToDatabase();
+  const job = await ScheduleJob.findOne({ _id: jobId, owner }).lean();
+  if (!job) throw new HttpError(404, "Timetable planning job not found.");
+  const progress = { percent: job.progress ?? 0, message: job.progressMessage || (job.status === "queued" ? "Waiting to start..." : "Planning timetable..."),
+    estimatedSecondsRemaining: job.estimatedCompletionAt
+      ? Math.max(0, Math.ceil((new Date(job.estimatedCompletionAt).getTime() - Date.now()) / 1000))
+      : null };
+  if (job.status === "completed") return { status: "completed" as const, result: job.result, progress: { ...progress, percent: 100 } };
+  if (job.status === "failed") return { status: "failed" as const, error: job.error || "Timetable planning failed.", progress: { ...progress, percent: 100 } };
+  return { status: job.status as "queued" | "running", progress };
+}
+
 export async function previewSchedule(owner: string, input: ScheduleInput) {
   return roomTransaction([], async (session) => {
+    for (const demand of input.demands) {
+      if (!demand.lecturerId) throw new HttpError(422, "Choose a lecturer assigned to every course requirement.");
+      const lecturer = await requireEligibleLecturer(demand.lecturerId, demand.course, session);
+      demand.lecturer = lecturer.name;
+    }
     const snapshot = await scheduleSnapshot(session);
     const roster = new Map<string, string[]>();
     for (const enrollment of snapshot.enrollments) {
@@ -179,24 +266,92 @@ export async function previewSchedule(owner: string, input: ScheduleInput) {
       allocations: result.allocations.map((row) => ({ ...row, studentIds: undefined })) };
   });
 }
-export async function commitSchedule(owner: string, previewId: string, allowPartial: boolean) {
+export async function commitSchedule(owner: string, previewId: string, allowPartial: boolean, lecturerAssignments: Record<string, string> = {}) {
+  await connectToDatabase();
+  const preview = await ScheduleBatch.findOne({ _id: previewId, owner }).lean();
+  if (!preview) throw new HttpError(404, "Timetable preview not found.");
+  if (preview.status === "completed") return { created: preview.allocationIds.length, allocationIds: preview.allocationIds };
+  if (preview.expiresAt <= new Date()) throw new HttpError(410, "Timetable preview expired. Generate a fresh preview.");
+  const result = preview.result as ScheduleResult;
+  if (!result.allocations.length) throw new HttpError(422, "No sessions could be allocated. Verify rooms and requirements.");
+  if (result.unscheduled.length && result.allocations.some((row) => row.studentIds?.length)) throw new HttpError(422, "Enrollment-based sections must have all sessions scheduled. Revise this preview before saving.");
+  if (result.unscheduled.length && !allowPartial) throw new HttpError(422, "Some sessions remain unallocated. Explicitly accept a partial draft or revise requirements.");
+  const snapshot = await scheduleSnapshot();
+  if (snapshot.fingerprint !== preview.fingerprint) throw new HttpError(409, "Campus data changed. Generate a fresh preview before saving.");
+  const resolvedLecturers = new Map<string, { lecturerId: string; lecturer: string }>();
+  for (const [course, lecturerId] of Object.entries(lecturerAssignments)) {
+    const lecturer = await requireEligibleLecturer(lecturerId, course);
+    resolvedLecturers.set(course, { lecturerId, lecturer: lecturer.name });
+  }
+  result.allocations = result.allocations.map((row) => {
+    const assignment = resolvedLecturers.get(row.course);
+    return assignment ? { ...row, ...assignment } : row;
+  });
+  const existing = [...snapshot.allocations];
+  let hasAssignedLecturerConflict = false;
+  const checked = [...existing];
+  for (const row of result.allocations) {
+    if (allocationConflict(row, checked, snapshot.rooms,
+      row.studentIds?.length ? [] : snapshot.bookings, snapshot.assessmentWindows)) {
+      hasAssignedLecturerConflict = true;
+      break;
+    }
+    checked.push(row);
+  }
+  if (hasAssignedLecturerConflict && resolvedLecturers.size) {
+    const sectionGroups = new Map<string, typeof result.allocations>();
+    for (const row of result.allocations) {
+      const key = `${row.demandIndex}:${row.sectionNumber ?? 1}`;
+      if (!sectionGroups.has(key)) sectionGroups.set(key, []);
+      sectionGroups.get(key)!.push(row);
+    }
+    const demands = [...sectionGroups.values()].map((rows) => {
+      const row = rows[0];
+      const room = snapshot.rooms.find((candidate) => candidate.id === row.room);
+      const campus = room?.point ? campusFor(room.point)?.id : undefined;
+      if (!campus) throw new HttpError(422, "A generated session has an unverified room location. Generate a fresh preview.");
+      const assignment = resolvedLecturers.get(row.course);
+      const roomType = teachingTypes.find((type) => type === row.roomType);
+      if (!roomType) throw new HttpError(422, "A generated session has an invalid room type. Generate a fresh preview.");
+      return {
+        course: row.course, department: row.department, cohort: row.cohort,
+        lecturer: assignment?.lecturer ?? row.lecturer, lecturerId: assignment?.lecturerId ?? row.lecturerId,
+        campus, classSize: row.classSize,
+        weeklySessions: rows.length,
+        durationMinutes: minutes(row.endTime) - minutes(row.startTime),
+        roomType, equipment: row.requiredEquipment,
+        useEnrollments: Boolean(row.studentIds?.length), maxSections: 40,
+        studentIds: row.studentIds, sourceDemandIndex: row.demandIndex,
+        sectionNumber: row.sectionNumber,
+      };
+    });
+    const first = result.allocations[0];
+    const repaired = planPreparedSchoolSchedule({
+      academicYear: first.academicYear, semester: first.semester,
+      startsOn: first.startsOn, endsOn: first.endsOn, demands,
+    }, snapshot.rooms, snapshot.allocations, snapshot.bookings, snapshot.assessmentWindows);
+    if (repaired.unscheduled.length) {
+      throw new HttpError(409, `Lecturer assignments create timetable conflicts. ${repaired.unscheduled.length} session${repaired.unscheduled.length === 1 ? "" : "s"} could not be relocated; choose a different lecturer or revise room assumptions.`);
+    }
+    repaired.warnings.unshift(...result.warnings, "Generated sessions were relocated to avoid conflicts introduced by the selected lecturers.");
+    result.allocations = repaired.allocations;
+    result.unscheduled = repaired.unscheduled;
+    result.metrics = repaired.metrics;
+    result.warnings = repaired.warnings;
+  }
   return roomTransaction([], async (session) => {
     const batch = await ScheduleBatch.findOne({ _id: previewId, owner }).session(session);
     if (!batch) throw new HttpError(404, "Timetable preview not found.");
     if (batch.status === "completed") return { created: batch.allocationIds.length, allocationIds: batch.allocationIds };
     if (batch.expiresAt <= new Date()) throw new HttpError(410, "Timetable preview expired. Generate a fresh preview.");
-    const result = batch.result as ScheduleResult;
-    if (!result.allocations.length) throw new HttpError(422, "No sessions could be allocated. Verify rooms and requirements.");
-    if (result.unscheduled.length && result.allocations.some((row) => row.studentIds?.length)) throw new HttpError(422, "Enrollment-based sections must have all sessions scheduled. Revise this preview before saving.");
-    if (result.unscheduled.length && !allowPartial) throw new HttpError(422, "Some sessions remain unallocated. Explicitly accept a partial draft or revise requirements.");
-    const snapshot = await scheduleSnapshot(session);
-    if (snapshot.fingerprint !== batch.fingerprint) throw new HttpError(409, "Campus data changed. Generate a fresh preview before saving.");
-    const existing = [...snapshot.allocations];
+    const finalSnapshot = await scheduleSnapshot(session);
+    if (finalSnapshot.fingerprint !== preview.fingerprint) throw new HttpError(409, "Campus data changed. Generate a fresh preview before saving.");
+    const finalExisting = [...finalSnapshot.allocations];
     for (const row of result.allocations) {
-      const conflict = allocationConflict(row, existing, snapshot.rooms,
-        row.studentIds?.length ? [] : snapshot.bookings, snapshot.assessmentWindows);
+      const conflict = allocationConflict(row, finalExisting, finalSnapshot.rooms,
+        row.studentIds?.length ? [] : finalSnapshot.bookings, finalSnapshot.assessmentWindows);
       if (conflict) throw new HttpError(409, conflict);
-      existing.push(row);
+      finalExisting.push(row);
     }
     const records = await Timetable.create(result.allocations.map(({ demandIndex, sessionNumber, sectionNumber, ...row }) => ({
       ...row, enrollmentManaged: Boolean(row.studentIds?.length), status: "draft", notes: `Smart allocation: demand ${demandIndex + 1}${sectionNumber ? `, section ${sectionNumber}` : ""}, session ${sessionNumber}. Verify estimated walking routes before publication.`,

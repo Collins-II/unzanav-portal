@@ -69,7 +69,8 @@ export const resourceSchemas = {
   programmes: z.object({ code, name: text(160), department: objectId, campus: z.enum(["main", "ridgeway"]), courses: uniqueCourseIds }).strict(),
   timetable: z.object({
     academicYear: text(30), semester: text(30), department: objectId, course: objectId, room: objectId,
-    cohort: text(100), lecturer: text(120), dayOfWeek: z.number().int().min(0).max(6),
+    cohort: text(100), lecturer: z.string().trim().max(120).default(""), lecturerId: objectId.optional(),
+    dayOfWeek: z.number().int().min(0).max(6),
     startTime: time, endTime: time, notes: z.string().trim().max(2000).default(""), status,
     classSize: z.number().int().min(0).max(10000).default(0),
     requiredEquipment: z.array(text(100)).max(20).default([]),

@@ -7,11 +7,12 @@ import { campuses, type CampusId } from "@/lib/campus/geography";
 import { teachingTypes, type ScheduleInput, type ScheduleResult } from "@/lib/campus/scheduler";
 
 type Option = { _id: string; code: string; name?: string; title?: string; department?: { _id: string } | string };
+type Lecturer = { _id: string; name: string; courses: string[] };
 type Demand = ScheduleInput["demands"][number];
 type Preview = ScheduleResult & { previewId: string; expiresAt: string };
-type Props = { campusId: CampusId; courses: Option[]; departments: Option[]; rooms: Option[]; onClose: () => void; onSaved: (message: string) => void };
-export function ScheduleDialog({ campusId, courses, departments, rooms, onClose, onSaved }: Props) {
-  const empty = (): Demand => ({ course: "", department: "", cohort: "", lecturer: "", campus: campusId, classSize: 30, weeklySessions: 2, durationMinutes: 60, roomType: "lecture_room", equipment: [], useEnrollments: false, maxSections: 10 });
+type Props = { campusId: CampusId; courses: Option[]; departments: Option[]; rooms: Option[]; lecturers: Lecturer[]; onClose: () => void; onSaved: (message: string) => void };
+export function ScheduleDialog({ campusId, courses, departments, rooms, lecturers, onClose, onSaved }: Props) {
+  const empty = (): Demand => ({ course: "", department: "", cohort: "", lecturer: "", lecturerId: undefined, campus: campusId, classSize: 30, weeklySessions: 2, durationMinutes: 60, roomType: "lecture_room", equipment: [], useEnrollments: false, maxSections: 10 });
   const [academicYear, setAcademicYear] = useState(String(new Date().getFullYear()));
   const [semester, setSemester] = useState("1");
   const [demands, setDemands] = useState<Demand[]>([empty()]);
@@ -58,10 +59,13 @@ export function ScheduleDialog({ campusId, courses, departments, rooms, onClose,
                 change(index, { department: event.target.value, course: "" });
               }}><option value="">Select department</option>{departments.map((row) => <option key={row._id} value={row._id}>{label(departments, row._id)}</option>)}</select></label>
               <label className="form-field"><span>Course</span><select aria-label="Course" required value={demand.course} onChange={(event) => {
-                change(index, { course: event.target.value });
+                change(index, { course: event.target.value, lecturer: "", lecturerId: undefined });
               }}><option value="">Select course</option>{courses.filter((row) => (typeof row.department === "object" ? row.department._id : row.department) === demand.department).map((row) => <option key={row._id} value={row._id}>{label(courses, row._id)}</option>)}</select></label>
               <label className="form-field"><span>Cohort / teaching group</span><input required maxLength={100} value={demand.cohort} onChange={(event) => change(index, { cohort: event.target.value })} placeholder="Use the same identifier for students attending together" /></label>
-              <label className="form-field"><span>Lecturer identifier</span><input required maxLength={120} value={demand.lecturer} onChange={(event) => change(index, { lecturer: event.target.value })} placeholder="Use a consistent name or staff identifier" /></label>
+              <label className="form-field"><span>Lecturer</span><select required value={demand.lecturerId ?? ""} disabled={!demand.course} onChange={(event) => {
+                const lecturer = lecturers.find((row) => row._id === event.target.value);
+                change(index, { lecturerId: lecturer?._id, lecturer: lecturer?.name ?? "" });
+              }}><option value="">Select assigned lecturer</option>{lecturers.filter((lecturer) => lecturer.courses.includes(demand.course)).map((lecturer) => <option key={lecturer._id} value={lecturer._id}>{lecturer.name}</option>)}</select></label>
               <label className="form-field"><span>Campus</span><select aria-label="Campus" value={demand.campus} onChange={(event) => change(index, { campus: event.target.value as CampusId })}>{campuses.map((campus) => <option key={campus.id} value={campus.id}>{campus.name}</option>)}</select></label>
               <label className="form-field"><span>Room type</span><select aria-label="Room type" value={demand.roomType} onChange={(event) => change(index, { roomType: event.target.value as Demand["roomType"] })}>{teachingTypes.map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select></label>
               <label className="form-field"><span>{demand.useEnrollments ? "Maximum students per section" : "Class size"}</span><input required type="number" min={1} max={10000} value={demand.classSize} onChange={(event) => change(index, { classSize: Number(event.target.value) })} /></label>

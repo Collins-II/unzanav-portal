@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inheritedSectionPolicy, planSchoolSchedule } from "./school-scheduler.ts";
+import { inheritedSectionPolicy, planSchoolSchedule, planSchoolScheduleAsync } from "./school-scheduler.ts";
 import { scheduleInput, type TeachingRoom } from "./scheduler.ts";
 
 const department = "100000000000000000000001";
@@ -26,6 +26,20 @@ test("school-wide scheduling carries conflicts and course indices across batches
   const student = planned.result.allocations.filter((row) => row.studentIds?.includes("a"));
   assert.equal(student.length, 2);
   assert.ok(student[0].dayOfWeek !== student[1].dayOfWeek || student[0].endTime < student[1].startTime || student[1].endTime < student[0].startTime);
+});
+
+test("school-wide async scheduling reports completed session progress", async () => {
+  const progress: { pass: number; completed: number; total: number }[] = [];
+  const planned = await planSchoolScheduleAsync(
+    input, [room], [], [], [], new Map([[first, ["a", "b"]], [second, ["a"]]]), new Map(),
+    (update) => { progress.push(update); },
+  );
+  assert.ok("result" in planned);
+  assert.ok(progress.length >= 3);
+  assert.equal(progress.at(-1)?.pass, 1);
+  assert.equal(progress.at(-1)?.completed, 3);
+  assert.equal(progress.at(-1)?.total, 3);
+  assert.ok(progress.every((update, index) => index === 0 || update.completed >= progress[index - 1].completed));
 });
 
 test("school-wide scheduling reports missing verified rooms without saving an incomplete plan", () => {

@@ -10,6 +10,8 @@ const staffSchema = new Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ROLES, default: "staff" },
+  programmes: { type: [{ type: Schema.Types.ObjectId, ref: "CampusProgramme" }], default: [] },
+  courses: { type: [{ type: Schema.Types.ObjectId, ref: "CampusCourse" }], default: [] },
   active: { type: Boolean, default: true },
   lastLoginAt: Date,
   failedLogins: { type: Number, default: 0, select: false },
