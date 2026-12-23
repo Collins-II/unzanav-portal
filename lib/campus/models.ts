@@ -114,6 +114,27 @@ export const Booking = register("CampusBooking", new Schema({
   status: { type: String, enum: ["pending", "confirmed", "cancelled"], default: "pending" },
 }, { timestamps: true }), "bookings");
 
+export const Notification = register("CampusNotification", new Schema({
+  user: ref("CampusStudent"),
+  type: { type: String, required: true },
+  priority: { type: String, enum: ["low", "normal", "high", "urgent"], default: "normal" },
+  title: { type: String, required: true, trim: true },
+  message: { type: String, required: true, trim: true },
+  description: { type: String, trim: true },
+  actionUrl: String,
+  actionLabel: { type: String, default: "View Details" },
+  relatedId: {
+    bookingId: { type: Schema.Types.ObjectId, default: null },
+    roomId: { type: Schema.Types.ObjectId, default: null },
+  },
+  isRead: { type: Boolean, default: false },
+  readAt: { type: Date, default: null },
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date, default: null },
+  expiresAt: { type: Date, required: true },
+  metadata: { type: Schema.Types.Mixed, default: {} },
+}, { timestamps: true }), "notifications");
+
 const lecturerConversationSchema = new Schema({
   lecturer: ref("Staff"),
   subject: { type: String, required: true, trim: true, maxlength: 120 },

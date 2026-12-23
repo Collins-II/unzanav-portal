@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Booking } from "@/lib/campus/models";
 import { bookingSchema, objectId } from "@/lib/campus/policy";
 import { activeStudent, requireIntegration, roomTransaction, validateBooking } from "@/lib/campus/service";
+import { notifyBookingCancelled } from "@/lib/campus/booking-notifications";
 import { handler, HttpError, readJson } from "@/lib/server/http";
 
 export const PATCH = handler(async (request: Request, context: { params: Promise<{ id: string }> }) => {
@@ -18,6 +19,8 @@ export const PATCH = handler(async (request: Request, context: { params: Promise
     if (!booking) throw new HttpError(404, "Booking not found.");
     if (booking.status === "cancelled" && !cancel) throw new HttpError(409, "Cancelled bookings cannot be edited.");
     if (cancel) {
+      if (booking.status === "cancelled") throw new HttpError(409, "This booking is already cancelled.");
+      if (booking.startTime <= new Date()) throw new HttpError(409, "Bookings cannot be cancelled after they have started.");
       booking.status = "cancelled";
       booking.cancellationReason = "student_cancelled";
     } else if (input) {
@@ -26,7 +29,18 @@ export const PATCH = handler(async (request: Request, context: { params: Promise
       booking.set({ ...input, room: input.roomId, conversation: input.conversationId || null, status: "pending", requestedAt: new Date() });
     }
     await booking.save({ session });
-    return booking.populate("room", "name code building");
+    await booking.populate("room", "name code building");
+    if (cancel) {
+      await notifyBookingCancelled({
+        bookingId: booking._id,
+        studentId: booking.user,
+        roomId: booking.room._id,
+        roomName: booking.room.name,
+        startTime: booking.startTime,
+        endTime: booking.endTime,
+      }, "student_cancelled", session);
+    }
+    return booking;
   });
   return { booking };
 });

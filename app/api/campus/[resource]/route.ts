@@ -11,6 +11,7 @@ import { allocationConflict, occursOnDate } from "@/lib/campus/scheduler";
 import { Assessment } from "@/lib/campus/assessment-models";
 import { unassignedLecturerPrefix } from "@/lib/campus/school-scheduler";
 import { requireEligibleLecturer } from "@/lib/campus/lecturer-service";
+import { notifyBookingCancelled } from "@/lib/campus/booking-notifications";
 
 const models = { rooms: Room, departments: Department, courses: Course, programmes: Programme, timetable: Timetable, announcements: Announcement, students: Student };
 type Context = { params: Promise<{ resource: string }> };
@@ -166,11 +167,23 @@ async function save(request: Request, context: Context, update: boolean) {
         const conflict = allocationConflict(allocation, snapshot.allocations.filter((allocation) => allocation.id?.startsWith("assessment:") || published.some((row) => String(row._id) === allocation.id)), snapshot.rooms, [], snapshot.assessmentWindows);
         if (conflict) throw new HttpError(409, conflict);
         const bookings = await Booking.find({ room: data.room, status: { $in: ["pending", "confirmed"] }, endTime: { $gt: new Date() } }).session(session);
-        const ids = bookings.filter((booking) => {
+        const conflicts = bookings.filter((booking) => {
           const start = lusakaTime(booking.startTime), end = lusakaTime(booking.endTime);
           return start.day === data.dayOfWeek && occursOnDate(allocation, start.date) && overlaps(start.time, end.time, String(data.startTime), String(data.endTime));
-        }).map((booking) => booking._id);
+        });
+        const ids = conflicts.map((booking) => booking._id);
         if (ids.length) await Booking.updateMany({ _id: { $in: ids } }, { $set: { status: "cancelled", cancellationReason: "timetable_conflict" } }, { session });
+        for (const booking of conflicts) {
+          await booking.populate("room", "name code building");
+          await notifyBookingCancelled({
+            bookingId: booking._id,
+            studentId: booking.user,
+            roomId: booking.room._id,
+            roomName: booking.room.name,
+            startTime: booking.startTime,
+            endTime: booking.endTime,
+          }, "timetable_conflict", session);
+        }
       }
       const record = id
         ? await model.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true, session })
